@@ -23,6 +23,23 @@ sys.path.append(dirname(dirname(__file__)))
 import utils
 
 
+class TestReduceAsPromotion(unittest.TestCase):
+    def test_promoted_result(self):
+        def func(x, target):
+            return paddle.reduce_as(x, target)
+
+        net = paddle.jit.to_static(func, full_graph=True, backend="CINN")
+        for dtype, value in [('bool', True), ('int32', 2**30)]:
+            x = paddle.full([2, 3], value, dtype)
+            for shape in ([2, 3], [1, 3], [3]):
+                out = net(x, paddle.zeros(shape, dtype))
+                self.assertEqual(out.dtype, paddle.int64)
+                expected = int(value) * (1 if shape == [2, 3] else 2)
+                np.testing.assert_array_equal(
+                    out.numpy(), np.full(shape, expected, dtype=np.int64)
+                )
+
+
 class ReduceSumSubGraph(paddle.nn.Layer):
     def __init__(self):
         super().__init__()
