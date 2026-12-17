@@ -13,23 +13,22 @@
 # limitations under the License.
 import unittest
 
-from op_test import is_custom_device
-
+import paddle
 from paddle.base import core
 
 
+@unittest.skipUnless(hasattr(core, 'get_cudnn_switch'), 'requires cuDNN switch')
 class TestTF32Switch(unittest.TestCase):
     def test_on_off(self):
-        if core.is_compiled_with_cuda() or is_custom_device():
-            self.assertTrue(core.get_cudnn_switch())  # default
-            core.set_cudnn_switch(0)
-            self.assertFalse(core.get_cudnn_switch())  # turn off
-            core.set_cudnn_switch(1)
-            self.assertTrue(core.get_cudnn_switch())  # turn on
-
-            core.set_cudnn_switch(1)  # restore the switch
-        else:
-            pass
+        flag = 'FLAGS_cudnn_allow_tf32'
+        self.addCleanup(paddle.set_flags, paddle.get_flags([flag]))
+        for enabled in (False, True):
+            paddle.set_flags({flag: enabled})
+            self.assertEqual(core.get_cudnn_switch(), enabled)
+        for enabled in (False, True):
+            core.set_cudnn_switch(enabled)
+            self.assertEqual(paddle.get_flags([flag])[flag], enabled)
+            self.assertEqual(core.get_cudnn_switch(), enabled)
 
 
 if __name__ == '__main__':
