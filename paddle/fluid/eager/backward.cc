@@ -482,9 +482,6 @@ std::vector<paddle::Tensor> RunBackward(
       std::unique_ptr<GradTensorHolder> node_input_buffer =
           std::move(node_input_buffer_iter->second);
 
-      // Check input
-      EnforceGradNodeHasInput(node);
-
       VLOG(7) << "RunBackward: Run Backward Kernel with GradTensorHolder.";
 
       // This 'Global_XXXGradNode' record event is different with
@@ -505,16 +502,26 @@ std::vector<paddle::Tensor> RunBackward(
 
       // Run Pre Backward Node and get outputs
       paddle::small_vector<std::vector<paddle::Tensor>, kSlotSmallVectorSize>
-          grad_output_tensors = (*node)(
-              node_input_buffer->Buffers(), create_graph, is_general_grad);
+          grad_output_tensors;
+      if (node_input_buffer) {
+        EnforceGradNodeHasInput(node);
+        grad_output_tensors = (*node)(
+            node_input_buffer->Buffers(), create_graph, is_general_grad);
+      } else {
+        // All incoming gradients were absent. Retire the outgoing edges
+        // without running kernels or hooks on this disconnected branch.
+        for (const auto& slot : node->OutputMeta()) {
+          grad_output_tensors.emplace_back(slot.size());
+        }
+      }
 
-      if (!inputs.empty() && is_general_grad) {
+      if (node_input_buffer && !inputs.empty() && is_general_grad) {
         GeneralGrad::Instance().SetResultForEndingNodes(grad_output_tensors,
                                                         node);
       }
 
       // retain_grad or not
-      if (!retain_graph) {
+      if (node_input_buffer && !retain_graph) {
         VLOG(5) << "RunBackward: retain_graph is false, need to clear the "
                    "TensorWrapper of "
                    "nodes.";
@@ -599,15 +606,17 @@ std::vector<paddle::Tensor> RunBackward(
             }
           }
 
-          if (!node_input_buffers_dict.count(next_node)) {
+          // Keep the pending edge in the in-degree count, but only allocate
+          // a holder when the first real gradient (even a zero) arrives.
+          auto& next_buffer = node_input_buffers_dict[next_node];
+          if (grad_output_tensor.defined() && !next_buffer) {
             const auto& input_meta = next_node->InputMeta();
 
             VLOG(6) << "RunBackward: Construct GradTensorHolder for grad node: "
                     << next_node->name() << "(" << next_node << ") ";
 
-            auto grad_tensor_holder = std::make_unique<GradTensorHolder>(
+            next_buffer = std::make_unique<GradTensorHolder>(
                 input_meta, next_node->GradInDtypeConsistent());
-            node_input_buffers_dict[next_node] = std::move(grad_tensor_holder);
           }
 
           VLOG(7) << "RunBackward: Sum or Move grad inputs for edge slot: "
@@ -620,10 +629,12 @@ std::vector<paddle::Tensor> RunBackward(
               << grad_output_tensor.dtype() << ", ("
               << grad_output_tensor.dims() << ")";
 
-          node_input_buffers_dict[next_node]->add(edge_rank.first,
-                                                  edge_rank.second,
-                                                  grad_output_tensor,
-                                                  create_graph);
+          if (next_buffer) {
+            next_buffer->add(edge_rank.first,
+                             edge_rank.second,
+                             grad_output_tensor,
+                             create_graph);
+          }
 
           // Update queue
           node_in_degree_map[next_node]--;

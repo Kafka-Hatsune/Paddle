@@ -14,11 +14,51 @@
 
 #include "paddle/fluid/eager/to_static/run_program_node.h"
 
+#include <algorithm>
+
 #include "paddle/fluid/eager/grad_node_info.h"
 #include "paddle/fluid/eager/tensor_wrapper.h"
 #include "paddle/fluid/eager/to_static/run_program_impl.h"
 #include "paddle/fluid/eager/to_static/run_program_utils.h"
 #include "paddle/phi/core/platform/profiler/event_tracing.h"
+
+// RunProgram pads absent output gradients with zeros to execute a single
+// backward program. Do not propagate the result of a disconnected branch.
+// Test presence, never the numerical value of an incoming gradient.
+static void DropDisconnectedGradients(
+    const std::vector<paddle::Tensor> &roots,
+    const paddle::framework::AttributeMap &attrs,
+    std::vector<paddle::Tensor> *x_grad,
+    std::vector<paddle::Tensor> *params_grad) {
+  if (roots.size() < 2 ||
+      std::all_of(roots.begin(), roots.end(), [](const auto &g) {
+        return g.defined();
+      })) {
+    return;
+  }
+  const auto &program = PADDLE_GET_CONST(std::shared_ptr<pir::Program>,
+                                         attrs.at("backward_program"));
+  auto module = program->module_op();
+  if (!module->HasAttribute("grad_dependencies")) return;
+  auto deps =
+      module->attribute("grad_dependencies").dyn_cast<pir::ArrayAttribute>();
+  size_t row = 0;
+  for (auto *slot : {x_grad, params_grad}) {
+    for (auto &grad : *slot) {
+      auto sources = deps.at(row++).dyn_cast<pir::ArrayAttribute>();
+      if (sources.empty()) continue;
+      bool active = false;
+      for (size_t j = 0; j < sources.size(); ++j) {
+        auto idx = sources[j].dyn_cast<pir::Int64Attribute>().data();
+        if (roots.at(idx).defined()) {
+          active = true;
+          break;
+        }
+      }
+      if (!active) grad = paddle::Tensor();
+    }
+  }
+}
 
 GradNodeRunProgram::~GradNodeRunProgram() {
   if (!(*executed_)) {
@@ -141,6 +181,9 @@ GradNodeRunProgram::operator()(
                                                       this->OutputMeta()[0]);
   egr::EagerUtils::FillZeroForEmptyOptionalGradOutput(&params_grad,
                                                       this->OutputMeta()[1]);
+  if (!IsRunAutoParallel()) {
+    DropDisconnectedGradients(grads[0], prog_attrs_, &x_grad, &params_grad);
+  }
   return {x_grad, params_grad};
 }
 
