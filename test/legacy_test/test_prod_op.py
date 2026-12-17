@@ -25,6 +25,45 @@ import paddle
 from paddle.framework import core
 
 
+class TestProdGradZeroInputs(unittest.TestCase):
+    def test_underflow(self):
+        # The FP32 product rounds to zero, but both partials are representable.
+        flag = 'FLAGS_use_accuracy_compatible_kernel'
+        self.addCleanup(paddle.set_flags, paddle.get_flags([flag]))
+        paddle.set_flags({flag: False})
+        with dygraph_guard():
+            value = 2.0**-80
+            x = paddle.to_tensor(
+                [value, value], dtype='float32', stop_gradient=False
+            )
+            paddle.prod(x).backward()
+            np.testing.assert_array_equal(x.grad.numpy(), [value, value])
+
+    def test_gradients(self):
+        cases = (
+            ([0.0, 2.0, 3.0], None, [6.0, 0.0, 0.0]),
+            ([0.0, 2.0, 0.0], None, [0.0, 0.0, 0.0]),
+            (
+                [[0.0, 2.0, 3.0], [2.0, 1.0, 4.0]],
+                -1,
+                [[6.0, 0.0, 0.0], [4.0, 8.0, 2.0]],
+            ),
+            (
+                [[[0.0, 2.0], [1.0, 0.0]], [[3.0, 4.0], [0.0, 5.0]]],
+                [0, -1],
+                [[[24.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]],
+            ),
+        )
+        with dygraph_guard():
+            for values, axis, expected in cases:
+                for keepdim in (True, False):
+                    with self.subTest(axis=axis, keepdim=keepdim):
+                        x = paddle.to_tensor(values, stop_gradient=False)
+                        y = paddle.prod(x, axis=axis, keepdim=keepdim)
+                        y.sum().backward()
+                        np.testing.assert_array_equal(x.grad.numpy(), expected)
+
+
 class TestProdOp(unittest.TestCase):
     def setUp(self):
         self.input = np.random.random(size=(10, 10, 5)).astype(np.float32)
