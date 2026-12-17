@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "paddle/cinn/ir/op/ir_operators.h"
+#include "paddle/cinn/lang/placeholder.h"
 
 namespace cinn {
 namespace ir {
@@ -25,6 +26,23 @@ TEST(IrVerify, basic) {
   Expr a(1);
   Expr b(1);
   IrVerify(a + b);
+}
+
+TEST(IrVerify, SelectPromotesInt32Load) {
+  lang::Placeholder<int32_t> indices("indices", std::vector<int>{4});
+  Expr index = indices(Expr(0));
+  Expr bound(int64_t{4});
+  for (bool load_first : {false, true}) {
+    auto result = Select::Make(
+        Expr(true), load_first ? index : bound, load_first ? bound : index);
+    auto* select = result.As<Select>();
+    ASSERT_NE(select, nullptr);
+    EXPECT_EQ(select->true_value.type(), Int(64));
+    EXPECT_EQ(select->false_value.type(), Int(64));
+    EXPECT_EQ(result.type(), Int(64));
+    EXPECT_EQ(index.type(), Int(32));
+    IrVerify(result);
+  }
 }
 }  // namespace ir_utils
 }  // namespace ir
