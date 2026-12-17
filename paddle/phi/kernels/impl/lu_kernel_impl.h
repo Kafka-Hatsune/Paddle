@@ -427,7 +427,7 @@ void LU_Unpack(const Context& dev_ctx,
 
   arange<Context>(dev_ctx, &rowtensor, dim, batchsize, H);
   auto idtptr = rowtensor.data<int32_t>();
-  if (AllocationType::GPU == dev_ctx.GetPlace().GetType()) {
+  if (rowtensor.place() != dev_ctx.GetPlace()) {
     Copy(dev_ctx, rowtensor, dev_ctx.GetPlace(), false, &rt_dev);
     idtptr = rt_dev.data<int32_t>();
   }
