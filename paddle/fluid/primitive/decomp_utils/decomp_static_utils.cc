@@ -17,6 +17,19 @@
 
 namespace paddle::primitive {
 template <>
+Tensor detach<LazyTensor>(const Tensor& x) {
+  auto value = std::static_pointer_cast<LazyTensor>(x.impl())->value();
+  auto stopped = value.attribute<pir::BoolAttribute>(kAttrStopGradients);
+  if (!stopped || stopped.data()) return x;
+
+  // Leave other consumers of the original value differentiable.
+  auto out = paddle::dialect::share_data_(value);
+  out.set_attribute(kAttrStopGradients,
+                    pir::BoolAttribute::get(pir::IrContext::Instance(), true));
+  return Tensor(std::make_shared<LazyTensor>(out));
+}
+
+template <>
 void set_output<LazyTensor>(const Tensor& x_tmp, Tensor* x) {
   x->set_impl(x_tmp.impl());
 }

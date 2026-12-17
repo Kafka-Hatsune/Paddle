@@ -1075,16 +1075,18 @@ Tensor square_decomp(const Tensor& x) {
 template <typename T>
 Tensor sigmoid_cross_entropy_with_logits_decomp(
     const Tensor& x,
-    const Tensor& label,
+    const Tensor& label_input,
     const paddle::optional<Tensor>& pos_weight,
     bool normalize,
     int ignore_index) {
+  // The native backward returns only x_grad.
+  const Tensor label = detach<T>(label_input);
   const Tensor zero = full_like_decomp<T>(x, 0, x.type(), x.place());
   const Tensor one = full_like_decomp<T>(x, 1, x.type(), x.place());
   Tensor pos_weight_tensor;
   Tensor tmp_out;
   if (pos_weight) {
-    pos_weight_tensor = pos_weight.get();
+    pos_weight_tensor = detach<T>(pos_weight.get());
     auto max_val = where<T>(x < zero, -x, zero);
     auto term1 = (one - label) * x;
     auto term2 = log<T>(exp<T>(-max_val) + exp<T>(-x - max_val));
