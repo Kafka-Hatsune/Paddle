@@ -463,7 +463,8 @@ class FuseSingleElementShapeOpsIntoGenerateShapeOpPattern
                             context,
                             {} /*generated_names*/) {}
 
-  bool Match(pir::Operation* op) const override {
+  bool MatchAndRewrite(pir::Operation* op,
+                       pir::PatternRewriter& rewriter) const override {
     auto& shape_analysis =
         pir::ShapeAnalysisManager::Instance().Get(op->GetParentProgram());
     if (!IsSingleElementShapeOp(op, &shape_analysis)) return false;
@@ -487,19 +488,6 @@ class FuseSingleElementShapeOpsIntoGenerateShapeOpPattern
       if (user->isa<pir::ShadowOutputOp>()) return false;
     }
 
-    return true;
-  }
-
-  void Rewrite(pir::Operation* op,
-               pir::PatternRewriter& rewriter) const override {
-    auto& shape_analysis =
-        pir::ShapeAnalysisManager::Instance().Get(op->GetParentProgram());
-
-    auto ShapeOrDataDimExprs4Value =
-        [&shape_analysis](
-            pir::Value value) -> const symbol::ShapeOrDataDimExprs& {
-      return shape_analysis.GetShapeOrDataForValue(value);
-    };
     std::optional<pir::Value> opt_generated_shape =
         GetOutOfRewrittenGenerateShapeOp(
             op->result(0), &rewriter, ShapeOrDataDimExprs4Value);
@@ -507,7 +495,7 @@ class FuseSingleElementShapeOpsIntoGenerateShapeOpPattern
       LOG(WARNING) << "Create GenerateShapeOp Failed." << op->name() << "["
                    << op->id() << "] with ShapeOrDataDimExprs: "
                    << shape_analysis.GetShapeOrDataForValue(op->result(0));
-      return;
+      return false;
     }
 
     rewriter.ReplaceAllUsesWith(op->result(0), opt_generated_shape.value());
@@ -515,6 +503,7 @@ class FuseSingleElementShapeOpsIntoGenerateShapeOpPattern
     if (op->use_empty()) {
       rewriter.EraseOp(op);
     }
+    return true;
   }
 
  private:

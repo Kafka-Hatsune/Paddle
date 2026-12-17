@@ -24,6 +24,9 @@ if(WITH_TESTING AND WITH_CINN)
   paddle_test(test_generate_shape_util_test SRCS generate_shape_util_test.cc
               DEPS cinn_op_dialect)
 
+  paddle_test(generate_shape_rewrite_test SRCS generate_shape_rewrite_test.cc
+              DEPS cinn_transforms)
+
   paddle_test(merge_parallel_matmul_pass_test SRCS
               merge_parallel_matmul_pass_test.cc)
 
