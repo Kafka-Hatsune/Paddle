@@ -330,22 +330,11 @@ std::shared_ptr<OpStrategy> StrategyForScaleSymbolic(
               Expr cast_bias = should_upscale_fp32
                                    ? Expr(bias)
                                    : common::cast(Expr(bias), A->type());
-              Expr add_result;
-              if (scale == 1.0f) {
-                if (bias == 0.0f) {
-                  add_result = cast_A_indice;
-                } else {
-                  add_result = cast_A_indice + cast_bias;
-                }
-              } else {
-                if (bias == 0.0f) {
-                  add_result = cast_scale * cast_A_indice;
-                } else {
-                  add_result = bias_after_scale
-                                   ? cast_scale * cast_A_indice + cast_bias
-                                   : cast_scale * (cast_A_indice + cast_bias);
-                }
-              }
+              // Adding +0 can change -0 to +0. Keep the specified order
+              // so a downstream reciprocal sees the same sign as in Phi.
+              Expr add_result = bias_after_scale
+                                    ? cast_scale * cast_A_indice + cast_bias
+                                    : cast_scale * (cast_A_indice + cast_bias);
               return should_upscale_fp32 ? ir::Cast::Make(A->type(), add_result)
                                          : add_result;
             },
