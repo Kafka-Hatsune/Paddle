@@ -82,14 +82,19 @@ class ReduceAsOpPattern
         return true;
       }
     }
+    // reduce_as promotes bool and int32 even when no axis is reduced.
+    auto pir_dtype =
+        op.result(0).type().dyn_cast<pir::DenseTensorType>().dtype();
+    auto phi_dtype = paddle::dialect::TransToPhiDataType(pir_dtype);
     if (x_y_shape_equal) {
-      rewriter.ReplaceAllUsesWith(op.result(0), op.operand_source(0));
-      return false;
+      auto x = op.operand_source(0);
+      if (x.type().dyn_cast<pir::DenseTensorType>().dtype() != pir_dtype) {
+        x = rewriter.Build<paddle::dialect::CastOp>(x, phi_dtype).result(0);
+      }
+      rewriter.ReplaceOp(op, {x});
+      return true;
     }
 
-    auto pir_dtype =
-        op->operand_source(0).type().dyn_cast<pir::DenseTensorType>().dtype();
-    auto phi_dtype = paddle::dialect::TransToPhiDataType(pir_dtype);
     auto sum_op = rewriter.Build<paddle::dialect::SumOp>(
         op.operand_source(0), reduce_axis, phi_dtype, keep_dim);
 
