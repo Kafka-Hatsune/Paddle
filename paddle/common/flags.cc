@@ -304,7 +304,10 @@ PHI_DEFINE_EXPORTED_int64(cudnn_exhaustive_search_times,
                           -1,
                           "Exhaustive search times for cuDNN convolution, "
                           "default is -1, not exhaustive search");
+#endif
 
+#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
+    defined(PADDLE_WITH_CUSTOM_DEVICE)
 /**
  * CUDNN related FLAG
  * Name: FLAGS_cudnn_allow_tf32
@@ -322,10 +325,6 @@ PHI_DEFINE_EXPORTED_bool(
     "convolution operators in cuDNN on Ampere or newer GPUs. "
     "Default is true.");
 
-#endif
-
-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
-    defined(PADDLE_WITH_CUSTOM_DEVICE)
 /**
  * CUBLAS related FLAG
  * Name: FLAGS_cublas_allow_tf32

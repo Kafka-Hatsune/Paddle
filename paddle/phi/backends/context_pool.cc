@@ -21,14 +21,14 @@ limitations under the License. */
 #include "paddle/phi/core/enforce.h"
 
 COMMON_DECLARE_bool(use_default_stream);
+COMMON_DECLARE_bool(cudnn_allow_tf32);
 
 namespace phi {
 
 #if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
     defined(PADDLE_WITH_CUSTOM_DEVICE)
-bool allow_tf32_cudnn = true;
-void SetAllowTF32Cudnn(bool active) { allow_tf32_cudnn = active; }
-bool AllowTF32Cudnn() { return allow_tf32_cudnn; }
+void SetAllowTF32Cudnn(bool active) { FLAGS_cudnn_allow_tf32 = active; }
+bool AllowTF32Cudnn() { return FLAGS_cudnn_allow_tf32; }
 #endif  // PADDLE_WITH_CUDA
 
 static DeviceContextPool* pool = nullptr;
