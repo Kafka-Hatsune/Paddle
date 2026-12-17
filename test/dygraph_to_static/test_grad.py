@@ -161,6 +161,38 @@ class UnuseGradVarLayer(paddle.nn.Layer):
 
 
 class TestUnuseGradVar(Dy2StTestBase):
+    @test_ast_only
+    def test_missing_gradient_at_shared_input(self):
+        def forward(x):
+            return x * x, paddle.sqrt(x - 2.0), x * 4.0
+
+        fn = paddle.jit.to_static(forward, full_graph=True)
+        for case in ("main", "all", "explicit_zero", "two"):
+
+            def evaluate(f):
+                x = paddle.to_tensor(
+                    [3.0, 4.0] if case == "all" else [2.0, 3.0],
+                    stop_gradient=False,
+                )
+                a, b, c = f(x)
+                loss = a.sum()
+                if case == "two" or case == "all":
+                    loss = loss + c.sum()
+                if case == "all":
+                    loss = loss + b.sum()
+                if case == "explicit_zero":
+                    loss = loss + b.sum() * 0.0
+                loss.backward()
+                return x.grad.numpy()
+
+            expected = evaluate(forward)
+            actual = evaluate(fn)
+            np.testing.assert_allclose(
+                actual, expected, rtol=1e-6, equal_nan=True
+            )
+            if case != "explicit_zero":
+                self.assertTrue(np.isfinite(actual).all())
+
     def test_run(self):
         layer = UnuseGradVarLayer()
         layer = paddle.jit.to_static(layer)
