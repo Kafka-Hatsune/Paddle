@@ -73,6 +73,20 @@ class TestReduceFusion(unittest.TestCase):
 
         self.check_accuracy_and_kernel_num(init, func, kernel_num=1)
 
+    def test_reduce_tree_siblings(self):
+        # Both norm reductions feed the same dot product reduction.
+        def func(x, y):
+            return paddle.nn.functional.cosine_similarity(x, y, axis=1)
+
+        def with_epilogue(x, y):
+            return paddle.nn.functional.cosine_similarity(x, y, axis=1) + 1
+
+        def init():
+            return paddle.randn([3, 8, 2]), paddle.randn([3, 8, 2])
+
+        self.check_accuracy_and_kernel_num(init, func)
+        self.check_accuracy_and_kernel_num(init, with_epilogue)
+
     def test_reduce_broadcast_fusion(self):
         #  R -> B
         def func(x):
