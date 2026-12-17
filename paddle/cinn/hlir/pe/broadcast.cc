@@ -91,24 +91,23 @@ Tensor Atan2(const Tensor& A,
              const Tensor& B,
              const std::string& output_name,
              const Expr& axis) {
-  constexpr double PI = 3.14159265358979323846;
-
-  auto fn = [&](const Expr& elem_a, const Expr& elem_b) {
-    auto atan = lang::Atan(elem_a / elem_b);
-    auto pi = cinn::common::make_const(atan->type(), PI);
-    auto half_pi = cinn::common::make_const(atan->type(), PI / 2);
-    auto zero = ir::Zero(atan->type());
-    return ir::Select::Make(
-        ir::EQ::Make(elem_b, zero),
-        ir::Select::Make(
-            ir::EQ::Make(elem_a, zero),
-            zero,
-            ir::Select::Make(ir::GT::Make(elem_a, zero), half_pi, -half_pi)),
-        ir::Select::Make(
-            ir::GT::Make(elem_b, zero),
-            atan,
-            ir::Select::Make(
-                ir::GE::Make(elem_a, zero), atan + pi, atan - pi)));
+  // atan(a / b) loses the quadrant for signed zeros and for inf / inf.
+  auto fn = [](Expr a, Expr b) {
+    const auto dtype = a.type();
+    const bool promote = dtype.is_float16() || dtype.is_bfloat16();
+    if (promote) {
+      a = common::cast(a, common::F32());
+      b = common::cast(b, common::F32());
+    }
+    auto angle = ir::Call::Make(a.type(),
+                                a.type().is_float(64) ? "atan2" : "atan2f",
+                                {a, b},
+                                {},
+                                ir::CallType::Extern,
+                                ir::FunctionRef(),
+                                0,
+                                {{"vectorizable", false}});
+    return promote ? common::cast(angle, dtype) : angle;
   };
   return Broadcast(fn, A, B, output_name, axis);
 }
