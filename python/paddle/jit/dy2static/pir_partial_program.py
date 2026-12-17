@@ -74,6 +74,24 @@ def apply_general_passes(
     pm.run(program)
 
 
+def _link_assign_out_reads(program):
+    # Make each read depend on the latest write before recompute or fusion.
+    writes = ValueDict()
+    for op in program.global_block().ops:
+        if writes and op.name() != 'builtin.shadow_output':
+            for operand in op.operands():
+                src = operand.source()
+                if src in writes:
+                    while src in writes:
+                        src = writes[src]
+                    operand.set_source(src)
+        if op.name() == 'pd_op.assign_out_':
+            dst = op.operand_source(1)
+            result = op.result(0)
+            if dst.type() == result.type():
+                writes[dst] = result
+
+
 class NestSequence:
     """
     A wrapper class that easily to flatten and restore the nest structure of
@@ -902,6 +920,8 @@ class PartialProgramLayer:
                 pm.run(infer_program.program)
             for hooker in self._hookers:
                 hooker.after_infer(infer_program)
+            if self._backend.is_cinn():
+                _link_assign_out_reads(infer_program.program)
             infer_program.apply_pir_program_pass(pass_fn)
             return infer_program
         else:
@@ -1058,9 +1078,22 @@ class PartialProgramLayer:
     ) -> RunnableProgram:
         program = train_runnable_program.program
         targets = train_runnable_program.out_values
+        # Decomposing zeros_like can replace an assign destination with a
+        # constant whose default stop_gradient no longer describes the write.
+        assign_stops = []
+        if self._backend.is_cinn():
+            assign_stops = [
+                (op, op.operand_source(1).stop_gradient)
+                for op in program.global_block().ops
+                if op.name() == 'pd_op.assign_out_'
+            ]
         # TODO(@zhuoge): refine the interface, use runnable_program to apply passes.
         for hooker in self._hookers:
             program, targets = hooker.before_append_backward(program, targets)
+        for op, stopped in assign_stops:
+            dst = op.operand_source(1)
+            if dst.stop_gradient != stopped:
+                dst.stop_gradient = stopped
         inputs = train_runnable_program.x_values
         params = train_runnable_program.param_values
         combined_inputs = list(itertools.chain(inputs, params))
@@ -1126,6 +1159,10 @@ class PartialProgramLayer:
                                 forward_end_idx = idx + 1
                                 break
 
+            # Link reads after differentiation so a stopped result and a
+            # differentiable destination keep their distinct gradients.
+            if self._backend.is_cinn():
+                _link_assign_out_reads(program)
             for hooker in self._hookers:
                 (
                     program,
