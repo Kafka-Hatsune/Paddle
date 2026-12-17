@@ -352,6 +352,19 @@ class TestLUAPI(unittest.TestCase):
 #             self.assertRaises(ValueError, test_0_size)
 
 
+class TestLUBatchedGrad(unittest.TestCase):
+    def test_pivoted_grad(self):
+        # The second matrix factors to the same LU after a row swap.
+        matrices = [[[[4.0, 2.0], [1.0, 3.0]], [[1.0, 3.0], [4.0, 2.0]]]]
+        grad = [[1.0625, 0.75], [-0.25, 1.0]]
+        for place in get_places():
+            with self.subTest(place=place), paddle.base.dygraph.guard(place):
+                x = paddle.to_tensor(matrices, stop_gradient=False)
+                lu, _ = paddle.linalg.lu(x)
+                lu.sum().backward()
+                np.testing.assert_allclose(x.grad.numpy(), [[grad, grad[::-1]]])
+
+
 class TestLUAPIZeroSize(unittest.TestCase):
     def init_test_case(self):
         self.x_shape = [1, 0, 10]
