@@ -30,10 +30,7 @@ namespace phi {
 
 #if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
     defined(PADDLE_WITH_CUSTOM_DEVICE)
-extern bool allow_tf32_cudnn;
-/*Set the value of the global variable allow_tf32_cudnn*/
 PADDLE_API void SetAllowTF32Cudnn(bool active);
-/*Get the global variable allow_tf32_cudnn value*/
 PADDLE_API bool AllowTF32Cudnn();
 #endif  // PADDLE_WITH_CUDA
 
