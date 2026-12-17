@@ -36,11 +36,11 @@ bool IsGeneByFullOp(pir::Operation* op, int32_t input_idx) {
              ->isa<paddle::dialect::FullOp>();
 }
 
-float GetFullValue(paddle::dialect::FullOp full_op) {
+double GetFullValue(paddle::dialect::FullOp full_op) {
   return full_op.attribute("value")
       .dyn_cast<paddle::dialect::ScalarAttribute>()
       .data()
-      .to<float>();
+      .to<double>();
 }
 
 bool ReplaceWithFullOp(pir::Operation* op,
