@@ -1230,17 +1230,15 @@ Tensor elu_decomp(const Tensor& x, const float alpha) {
   auto x_cast = ConvertToMT<T>(x);
 
   Tensor zero;
-  Tensor tmp_res;
-
   if (has_dynamic_shape(x_cast.shape())) {
     zero = backend::full_with_tensor<T>(shape64<T>(x_cast), 0, x_cast.dtype());
-    tmp_res =
-        full_scalar<T>(alpha, x_cast.dtype(), x_cast.place()) *
-        (exp<T>(x_cast) - full_scalar<T>(1, x_cast.dtype(), x_cast.place()));
   } else {
     zero = full<T>(x_cast.shape(), 0, x_cast.type(), x_cast.place());
-    tmp_res = alpha * (exp<T>(x_cast) - 1);
   }
+  // A scalar overload can insert a scale with a zero bias, losing -0.
+  auto tmp_res =
+      full_scalar<T>(alpha, x_cast.dtype(), x_cast.place()) *
+      (exp<T>(x_cast) - full_scalar<T>(1, x_cast.dtype(), x_cast.place()));
   auto ans = where<T>(x_cast > zero, x_cast, tmp_res);
   return ConvertToOrig<T>(ans, x.dtype());
 }
