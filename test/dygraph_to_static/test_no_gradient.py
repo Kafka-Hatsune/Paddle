@@ -15,7 +15,7 @@
 import unittest
 
 import numpy
-from dygraph_to_static_utils import Dy2StTestBase
+from dygraph_to_static_utils import Dy2StTestBase, test_ast_only
 
 import paddle
 
@@ -33,6 +33,33 @@ def main_func(x, index):
 
 
 class TestNoGradientCase(Dy2StTestBase):
+    @test_ast_only
+    def test_input_without_grad_skips_weight_decay(self):
+        def forward(x, gate, scale):
+            return paddle.where(gate > 0, x, -x) + scale * 0.0
+
+        def parameter():
+            return paddle.create_parameter(
+                [2],
+                'float32',
+                default_initializer=paddle.nn.initializer.Constant(1),
+            )
+
+        x = paddle.ones([2])
+        x.stop_gradient = False
+        gate, scale = parameter(), parameter()
+        opt = paddle.optimizer.SGD(
+            learning_rate=0.125, parameters=[gate, scale], weight_decay=0.5
+        )
+        out = paddle.jit.to_static(forward, full_graph=True)(x, gate, scale)
+        out.sum().backward()
+        numpy.testing.assert_array_equal(x.grad.numpy(), [1.0, 1.0])
+        self.assertIsNone(gate.grad)
+        numpy.testing.assert_array_equal(scale.grad.numpy(), [0.0, 0.0])
+        opt.step()
+        numpy.testing.assert_array_equal(gate.numpy(), [1.0, 1.0])
+        numpy.testing.assert_array_equal(scale.numpy(), [0.9375, 0.9375])
+
     def test_no_gradient(self):
         paddle.disable_static()
         x = paddle.randn([10, 3])

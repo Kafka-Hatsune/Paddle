@@ -55,18 +55,21 @@ void clear_unused_out_var_in_backward(const std::vector<std::string>& out_names,
   delete garbages;
 }
 
-// Filter params without grads in global block. In this case, we will
-// tag its AutogradMeta with stop_gradient = True to avoid fault from
-// reducer while training on multi-cards.
-void clear_no_grad_edges(
-    const std::vector<paddle::Tensor>& params,
-    const std::vector<std::string>& backward_params_grad_names,
-    const pir::Block* backward_block,
-    egr::GradNodeBase* grad_node,
-    size_t slot_id) {
-  for (size_t i = 0; i < params.size(); ++i) {
-    if (egr::to_static::IsFakeValueName(backward_params_grad_names[i])) {
-      VLOG(3) << "clear edge of " << params[i].name();
+// A missing backward output must not propagate a materialized zero to a
+// caller's tensor. Optimizers may update parameters even for zero gradients.
+void clear_no_grad_edges(const std::vector<paddle::Tensor>& tensors,
+                         const std::vector<std::string>& grad_names,
+                         egr::GradNodeBase* grad_node,
+                         size_t slot_id) {
+  PADDLE_ENFORCE_EQ(tensors.size(),
+                    grad_names.size(),
+                    common::errors::InvalidArgument(
+                        "Each input in slot %zu must have a gradient name or "
+                        "a placeholder.",
+                        slot_id));
+  for (size_t i = 0; i < tensors.size(); ++i) {
+    if (egr::to_static::IsFakeValueName(grad_names[i])) {
+      VLOG(3) << "clear edge of " << tensors[i].name();
       grad_node->MutableOutputMeta()[slot_id][i].GetMutableEdge().Clear();
     }
   }
@@ -359,6 +362,8 @@ std::vector<paddle::Tensor> run_program_ad_func(
         std::shared_ptr<::pir::Program>, prog_attrs.at("backward_program"));
     const auto& forward_outputs_names =
         PADDLE_GET_CONST(std::vector<std::string>, prog_attrs.at("fo_names"));
+    const auto& backward_x_grad_names =
+        PADDLE_GET_CONST(std::vector<std::string>, prog_attrs.at("bx_g_names"));
     const auto& backward_params_grad_names =
         PADDLE_GET_CONST(std::vector<std::string>, prog_attrs.at("bp_g_names"));
 
@@ -374,11 +379,8 @@ std::vector<paddle::Tensor> run_program_ad_func(
 
     // Clear no grad edges
     VLOG(2) << "clear no grad edges.";
-    clear_no_grad_edges(params,
-                        backward_params_grad_names,
-                        backward_program->block(),
-                        grad_node.get(),
-                        /*slot id*/ 1);
+    clear_no_grad_edges(x, backward_x_grad_names, grad_node.get(), 0);
+    clear_no_grad_edges(params, backward_params_grad_names, grad_node.get(), 1);
 
     grad_node->SetGradInMeta(out, 0);
     egr::EagerUtils::SetOutRankWithSlot(&p_autograd_outs, 0);
