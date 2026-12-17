@@ -130,15 +130,15 @@ struct ReduceTreePattern : public PatternBase {
     tracker_->append(std::make_shared<CombineInstr>(names, cur_id()));
   }
 
-  void UpdateTrackerImpl(const std::string root_name,
+  void UpdateTrackerImpl(std::string root_name,
                          const ReduceTreePattern& root,
                          const std::vector<size_t>& fake_reduce_iter_idx,
                          FusionTrackerPtr tracker,
                          std::vector<std::string>* names) const {
-    // Apply a brunch of tracker to get a output_name of ReduceTreePattern.
-    // names and trackers collect all the needed fusion nodes.
+    // Rebuild from the original reductions. A child's previous temporary
+    // already refers to the loop range of a different tree.
     for (const auto& child : root.children()) {
-      auto origin_child_id = child.cur_id();
+      const auto& origin_child_id = child.GetRootPattern().id();
       auto new_child_id = GetNewTmpId(origin_child_id);
       child.reset_cur_id(new_child_id);
       tracker->append(
@@ -147,6 +147,8 @@ struct ReduceTreePattern : public PatternBase {
                                               new_child_id,
                                               root.cur_id(),
                                               fake_reduce_iter_idx));
+      // Each sibling must see the substitutions made by the preceding one.
+      root_name = root.cur_id();
       UpdateTrackerImpl(
           new_child_id, child, fake_reduce_iter_idx, tracker, names);
     }
@@ -177,7 +179,7 @@ struct ReduceTreePlusTrivialPattern : public PatternBase {
 
   void update_tracker() const {
     const std::string& root_name = id();
-    const std::string& origin_tree_id = tree.cur_id();
+    const std::string& origin_tree_id = tree.GetRootPattern().id();
     const std::string& new_tree_id = GetNewTmpId(origin_tree_id);
     tree.reset_cur_id(new_tree_id);
     std::vector<std::string> names;
