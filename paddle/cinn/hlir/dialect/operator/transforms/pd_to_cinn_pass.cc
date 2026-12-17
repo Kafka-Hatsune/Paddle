@@ -685,6 +685,16 @@ class PowOpPattern : public pir::OpRewritePattern<paddle::dialect::PowOp> {
   void Rewrite(paddle::dialect::PowOp op,
                pir::PatternRewriter &rewriter) const override {
     auto factor = op->attribute("y").dyn_cast<pir::FloatAttribute>().data();
+    // The scalar kernel uses sqrt/rsqrt. Tensor exponents follow pow,
+    // which differs for negative zero and negative infinity.
+    if (factor == 0.5f || factor == -0.5f) {
+      auto x = op.operand_source(0);
+      auto result = factor == 0.5f
+                        ? rewriter.Build<paddle::dialect::SqrtOp>(x).result(0)
+                        : rewriter.Build<paddle::dialect::RsqrtOp>(x).result(0);
+      rewriter.ReplaceOp(op, {result});
+      return;
+    }
     auto full_op = rewriter.Build<paddle::dialect::FullOp>(
         std::vector<int64_t>{},
         factor,
@@ -712,37 +722,22 @@ class ElementwisePowOpPattern
     }
     // Replacing pow(x, y) with an operation on x must preserve the
     // broadcasted shape, including the rank of leading singleton axes.
-    const auto x = pir::GetShapeFromValue(op.operand_source(0));
+    const auto base_shape = pir::GetShapeFromValue(op.operand_source(0));
     const auto y = pir::GetShapeFromValue(op.operand_source(1));
-    if (y.size() > x.size()) return false;
+    if (y.size() > base_shape.size()) return false;
     for (size_t i = 0; i < y.size(); ++i) {
-      if (y[i] != 1 && y[i] != x[x.size() - y.size() + i]) return false;
+      if (y[i] != 1 && y[i] != base_shape[base_shape.size() - y.size() + i])
+        return false;
     }
-    auto y_op = op->operand_source(1)
-                    .defining_op()
-                    ->dyn_cast<paddle::dialect::FullOp>();
-    auto factor = y_op.attribute("value")
+    auto factor = CastDefinedTo<FullOp>(op, 1)
+                      .attribute("value")
                       .dyn_cast<paddle::dialect::ScalarAttribute>()
                       .data()
                       .to<double>();
-    if (factor == 2.0) {
-      auto multiply = rewriter.Build<paddle::dialect::MultiplyOp>(
-          op->operand_source(0), op->operand_source(0));
-      rewriter.ReplaceAllUsesWith(op.result(0), multiply.result(0));
-      rewriter.EraseOp(op);
-    } else if (factor == -0.5) {
-      auto rsqrt =
-          rewriter.Build<paddle::dialect::RsqrtOp>(op->operand_source(0));
-      rewriter.ReplaceAllUsesWith(op.result(0), rsqrt.result(0));
-      rewriter.EraseOp(op);
-    } else if (factor == 0.5) {
-      auto sqrt =
-          rewriter.Build<paddle::dialect::SqrtOp>(op->operand_source(0));
-      rewriter.ReplaceAllUsesWith(op.result(0), sqrt.result(0));
-      rewriter.EraseOp(op);
-    } else {
-      return false;
-    }
+    if (factor != 2.0) return false;
+    auto x = op.operand_source(0);
+    auto square = rewriter.Build<paddle::dialect::MultiplyOp>(x, x);
+    rewriter.ReplaceOp(op, {square.result(0)});
     return true;
   }
 };
