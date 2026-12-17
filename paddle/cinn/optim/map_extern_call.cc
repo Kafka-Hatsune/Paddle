@@ -41,7 +41,7 @@ static const std::set<std::string> kExternInt32CallsGPU{{"left_shift",
                                                          "popc",
                                                          "mod"}};
 
-static const std::set<std::string> kExternFp64CallsCPU{"atan"};
+static const std::set<std::string> kExternFp64CallsCPU{"atan", "nearbyint"};
 
 static const std::set<std::string> kExternFp32CallsCPU = {
     "erf", "acos", "acosh", "asin", "asinh", "atan", "atanh", "remainder"};

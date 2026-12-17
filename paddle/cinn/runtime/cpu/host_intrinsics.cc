@@ -246,6 +246,8 @@ inline double FN_FP64(pow)(double x, double y) { return pow(x, y); }
 
 inline double FN_FP64(atan)(double x) { return atan(x); }
 
+inline double FN_FP64(nearbyint)(double x) { return nearbyint(x); }
+
 #undef FN_FP64
 
 #define FN_INT32(func) cinn_host_##func##_int32
@@ -302,6 +304,7 @@ CINN_REGISTER_HELPER(host_intrinsics) {
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32(asinhf);
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32(atanf);
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32(atanhf);
+  REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32(nearbyintf);
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32(cinn_host_cbrt_fp32);
 
 #undef REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP32
@@ -311,6 +314,7 @@ CINN_REGISTER_HELPER(host_intrinsics) {
 
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP64(cinn_host_cbrt_fp64);
   REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP64(cinn_host_atan_fp64);
+  REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP64(cinn_host_nearbyint_fp64);
 
 #undef REGISTER_EXTERN_FUNC_1_IN_1_OUT_FP64
 
