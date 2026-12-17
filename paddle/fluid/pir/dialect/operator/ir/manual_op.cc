@@ -4218,8 +4218,10 @@ void AssignOut_Op::Build(pir::Builder &builder,
   constexpr char kStopGradientAttrName[] = "stop_gradient";
   auto stop_gradient0 =
       argument.inputs[0].attribute<pir::BoolAttribute>(kStopGradientAttrName);
-  argument.inputs[1].set_attribute(kStopGradientAttrName,
-                                   builder.bool_attr(stop_gradient0.data()));
+  argument.inputs[1].set_attribute(
+      kStopGradientAttrName,
+      builder.bool_attr(!stop_gradient0 || stop_gradient0.data()));
+  pir::PassStopGradientsDefaultly(argument);
 }
 
 void AssignOut_Op::VerifySig() {

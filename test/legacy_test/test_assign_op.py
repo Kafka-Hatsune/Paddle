@@ -250,6 +250,29 @@ class TestAssignOpApiFP16(unittest.TestCase):
 
 
 class TestAssignOut_(unittest.TestCase):
+    def test_result_gradient(self):
+        for mode, expected in [('result', 1), ('both', 5), ('chain', 2)]:
+            with self.subTest(mode=mode), paddle.pir_utils.IrGuard():
+                main = base.Program()
+                with base.program_guard(main, base.Program()):
+                    x = paddle.ones([2, 2])
+                    x.stop_gradient = False
+                    dst = paddle.zeros_like(x)
+                    y = paddle.assign(x, output=dst)
+                    self.assertFalse(y.stop_gradient)
+                    if mode == 'both':
+                        y = 2 * y + 3 * dst
+                    elif mode == 'chain':
+                        y = 2 * paddle.assign(y, output=paddle.zeros_like(y))
+                    dx = paddle.autograd.ir_backward.grad(y.sum(), x)[0]
+                    self.assertIsNotNone(dx)
+                    (value,) = paddle.static.Executor().run(
+                        main, fetch_list=[dx]
+                    )
+                    np.testing.assert_array_equal(
+                        value, np.full([2, 2], expected)
+                    )
+
     def test_pir_assign_out_(self):
         with paddle.pir_utils.IrGuard():
             main_program = base.Program()
