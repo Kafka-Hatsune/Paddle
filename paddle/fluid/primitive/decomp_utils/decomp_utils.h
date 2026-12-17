@@ -44,6 +44,9 @@ void set_output(const Tensor& x_tmp, Tensor* x);
 template <typename T>
 void by_pass(const Tensor& x_tmp, Tensor* x);
 
+template <typename T>
+Tensor detach(const Tensor& x);
+
 // This function determine whether dtype is in [float16, bfloat16, uint16]
 static bool is_half_dtype(const DataType& dtype) {
   if (dtype == DataType::FLOAT16 || dtype == DataType::BFLOAT16 ||

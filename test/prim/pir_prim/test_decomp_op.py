@@ -109,5 +109,44 @@ class TestBuildOp(unittest.TestCase):
             )
 
 
+class TestSigmoidCrossEntropyInputs(unittest.TestCase):
+    def test_only_logits_receive_loss_gradients(self):
+        with paddle.pir_utils.IrGuard():
+            program = paddle.static.Program()
+            with paddle.static.program_guard(program):
+                x, label, weight = [
+                    paddle.static.data(name, [2], "float32")
+                    for name in ("x", "label", "weight")
+                ]
+                for value in (x, label, weight):
+                    value.stop_gradient = False
+                loss = paddle._C_ops.sigmoid_cross_entropy_with_logits(
+                    x, label, weight, False, -100
+                )
+                self.addCleanup(
+                    core._set_prim_forward_enabled, core._is_fwd_prim_enabled()
+                )
+                core._set_prim_forward_enabled(True)
+                (loss,) = decompose(program, [loss])
+                self.assertNotIn(
+                    "pd_op.sigmoid_cross_entropy_with_logits",
+                    [op.name() for op in program.global_block().ops],
+                )
+                # Other consumers still need the gradients of these operands.
+                total = (loss + 2 * label + 3 * weight).sum()
+                grads = paddle.static.gradients(total, [label, weight])
+                dy, dw = paddle.static.Executor().run(
+                    program,
+                    feed={
+                        "x": [-2.0, 2.0],
+                        "label": [0.25, 0.75],
+                        "weight": [1.0, 2.0],
+                    },
+                    fetch_list=grads,
+                )
+                self.assertEqual(dy.tolist(), [2.0, 2.0])
+                self.assertEqual(dw.tolist(), [3.0, 3.0])
+
+
 if __name__ == "__main__":
     unittest.main()
