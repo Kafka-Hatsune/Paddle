@@ -149,28 +149,8 @@ void MapExternCall(Expr *e, Target target) {
           ::common::errors::InvalidArgument(
               "The expression could not be cast to ir::Call. Please check the "
               "expression type."));
-      OptimizeConstantPow(node);
       DealWithIntrinsics(target.arch, node, expr);
       ir::IRMutator<>::Visit(op, expr);
-    }
-
-    // Replace pow(x, 0.5) to sqrt(x) and pow(x, -0.5) to rsqrt(x), which
-    // can speed up a lot.
-    //
-    // Reference:
-    // https://en.wikipedia.org/wiki/Fast_inverse_square_root
-    void OptimizeConstantPow(ir::Call *node) {
-      if (node->name == "pow" && node->read_args.size() >= 2 &&
-          node->read_args[1].is_constant()) {
-        float pow_constant = node->read_args[1].get_constant();
-        if (pow_constant == 0.5) {
-          node->name = "sqrt";
-          node->read_args.erase(node->read_args.begin() + 1);
-        } else if (pow_constant == -0.5) {
-          node->name = "rsqrt";
-          node->read_args.erase(node->read_args.begin() + 1);
-        }
-      }
     }
   };
 
