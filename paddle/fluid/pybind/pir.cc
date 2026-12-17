@@ -40,6 +40,7 @@
 #include "paddle/fluid/pir/dialect/operator/interface/op_yaml_info.h"
 #include "paddle/fluid/pir/dialect/operator/ir/api_builder.h"
 #include "paddle/fluid/pir/dialect/operator/ir/control_flow_op.h"
+#include "paddle/fluid/pir/dialect/operator/ir/manual_op.h"
 #include "paddle/fluid/pir/dialect/operator/ir/manual_pylayer_op.h"
 #include "paddle/fluid/pir/dialect/operator/ir/op_attribute.h"
 #include "paddle/fluid/pir/dialect/operator/ir/op_dialect.h"
@@ -2093,11 +2094,18 @@ using SplitedProgram = std::vector<std::shared_ptr<Program>>;
 using SplitedAttribute = std::map<std::string, std::vector<Value>>;
 using SplitedResult = std::pair<SplitedProgram, SplitedAttribute>;
 
-static auto GetNoNeedBufferValue(const pir::Block *whole_block,
-                                 std::pair<size_t, size_t> range) {
+static auto GetNoNeedBufferValue(
+    const pir::Block *whole_block,
+    std::pair<size_t, size_t> range,
+    const std::vector<std::pair<Value, Value>> &saved_aliases) {
   // filter no need buffer values.
   std::unordered_set<Value> need_buffer_values;
   std::unordered_set<Value> no_need_buffer_values;
+  // A saved buffer may still be needed through its other name.
+  for (const auto &[alias, dst] : saved_aliases) {
+    need_buffer_values.insert(alias);
+    need_buffer_values.insert(dst);
+  }
   range_block_do(whole_block, range, [&need_buffer_values](Operation *op) {
     // NOTE(SigureMo): We should process the CombineOp in it's users.
     if (op->isa<pir::CombineOp>()) {
@@ -2319,6 +2327,23 @@ SplitedResult SplitForwardBackward(
                              forward_range,
                              backward_range);
 
+  // assign_out_ and its destination share one scope variable. Saving both
+  // under different names would rename it twice and lose the first name.
+  std::vector<std::pair<Value, Value>> saved_aliases;
+  auto is_saved_alias = [&](const Value &v) {
+    auto *op = v.defining_op();
+    if (!op || !op->isa<paddle::dialect::AssignOut_Op>()) return false;
+    auto dst = op->operand_source(1);
+    if (dst.type() != v.type() || !backward_used_values.count(dst))
+      return false;
+    saved_aliases.emplace_back(v, dst);
+    return true;
+  };
+  middle_values.erase(
+      std::remove_if(
+          middle_values.begin(), middle_values.end(), is_saved_alias),
+      middle_values.end());
+
   pir::Block &backward_block = *backward_program->block();
   bool has_backward = forward_inputs_grads.size() > 0 ||
                       forward_params_grads.size() > 0 ||
@@ -2418,6 +2443,9 @@ SplitedResult SplitForwardBackward(
     VLOG(4) << "Create keyword argument for backward program: fm";
     std::for_each(
         middle_values.begin(), middle_values.end(), create_kwarg_fn("middle_"));
+    for (const auto &[alias, dst] : saved_aliases) {
+      backward_value_map[alias] = backward_value_map.at(dst);
+    }
     VLOG(4) << "Create keyword argument for backward program: fo_g";
     std::for_each(forward_outputs_grads.begin(),
                   forward_outputs_grads.end(),
@@ -2476,9 +2504,10 @@ SplitedResult SplitForwardBackward(
   mapping_value(
       forward_outputs_grads, backward_value_map, bo_g);    // write 'bo_g'
   mapping_value(forward_outputs, backward_value_map, bo);  // write 'bo'
-  mapping_value(GetNoNeedBufferValue(program.block(), backward_range),
-                forward_value_map,
-                no_need_buffer_values);  // write 'no_need_buffers'
+  mapping_value(
+      GetNoNeedBufferValue(program.block(), backward_range, saved_aliases),
+      forward_value_map,
+      no_need_buffer_values);  // write 'no_need_buffers'
 
   std::map<std::string, std::vector<Value>> attr = {
       {"fx", fx},
