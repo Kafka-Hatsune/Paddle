@@ -1167,6 +1167,7 @@ def conv1d_transpose(
         num_channels == groups
         and num_channels != 1
         and num_filters == 1
+        and dilation == [1, 1]
         and not use_cudnn
     ):
         op_type = 'depthwise_conv2d_transpose'
@@ -1451,6 +1452,7 @@ def conv2d_transpose(
         and num_channels == groups
         and num_channels != 1
         and num_filters == 1
+        and dilation == [1, 1]
     ):
         op_type = 'depthwise_conv2d_transpose'
         use_cudnn = False
