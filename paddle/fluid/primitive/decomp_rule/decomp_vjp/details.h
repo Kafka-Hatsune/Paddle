@@ -817,11 +817,23 @@ void elementwise_pow_grad(const Tensor& x,
                           const Tensor& out_grad,
                           Tensor* dx,
                           Tensor* dy) {
+  // Match the real-valued PHI kernel before broadcast gradients are summed.
+  // Otherwise 0 * pow(0, -1) or log(0) * 0 contaminates the whole reduction.
+  const bool real = phi::IsFloatingType(out_grad.dtype());
+  Tensor zero;
+  if (real) {
+    zero = full_like_decomp<T>(out_grad, 0, out_grad.dtype(), out_grad.place());
+  }
   if (dy) {
     // dy = lnx * x^y
     auto lnx = log<T>(x);
     auto x_pow_y = elementwise_pow<T>(x, y);
     auto dy_res = lnx * x_pow_y * out_grad;
+    if (real) {
+      auto mask =
+          backend::logical_and<T>(equal<T>(x, zero), greater_equal<T>(y, zero));
+      dy_res = where<T>(mask, zero, dy_res);
+    }
     if (has_dynamic_shape(out_grad.shape()) || has_dynamic_shape(y.shape()) ||
         out_grad.dims() != y.dims()) {
       auto dy_reduce_res = reduce_as<T>(dy_res, y);
@@ -832,22 +844,17 @@ void elementwise_pow_grad(const Tensor& x,
   }  // indicate we will compute dy
   if (dx) {
     // dx = y * x^(y-1)
-    if (has_dynamic_shape(out_grad.shape()) || has_dynamic_shape(x.shape())) {
-      Tensor one_tensor = full_scalar<T>(1.0, y.dtype());
-      Tensor x_pow_z = elementwise_pow<T>(x, y - one_tensor);
-      Tensor dx_res = y * x_pow_z * out_grad;
+    auto one = full_scalar<T>(1.0, y.dtype());
+    auto dx_res = y * elementwise_pow<T>(x, y - one) * out_grad;
+    if (real) {
+      dx_res = where<T>(equal<T>(y, zero), zero, dx_res);
+    }
+    if (has_dynamic_shape(out_grad.shape()) || has_dynamic_shape(x.shape()) ||
+        out_grad.dims() != x.dims()) {
       auto dx_reduce_res = reduce_as<T>(dx_res, x);
       set_output<T>(dx_reduce_res, dx);
     } else {
-      auto tmp_z = y - 1.0;
-      auto x_pow_z = elementwise_pow<T>(x, tmp_z);
-      auto dx_res = y * x_pow_z * out_grad;
-      if (out_grad.dims() != x.dims()) {
-        auto dx_reduce_res = reduce_as<T>(dx_res, x);
-        set_output<T>(dx_reduce_res, dx);
-      } else {
-        set_output<T>(dx_res, dx);
-      }
+      set_output<T>(dx_res, dx);
     }
   }  // indicate we will compute dx
 }
