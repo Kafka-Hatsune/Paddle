@@ -84,7 +84,6 @@ EXTERN_CALL_IMP(Log10, log10);
 EXTERN_CALL_IMP(Floor, floor);
 EXTERN_CALL_IMP(Ceil, ceil);
 EXTERN_CALL_IMP(Rint, rint);
-EXTERN_CALL_IMP(Round, round);
 EXTERN_CALL_IMP(Trunc, trunc);
 EXTERN_CALL_IMP(Cos, cos);
 EXTERN_CALL_IMP(Sin, sin);
@@ -104,6 +103,25 @@ EXTERN_CALL_IMP(Popc, popc);
 
 #undef EXTERN_CALL_IMP
 #undef EXTERN_CALL_IMP_NO_VEC
+
+// Paddle rounds halfway cases to the nearest even value. The C round
+// function instead rounds halfway cases away from zero.
+Expr Round(Expr e) {
+  const auto dtype = e.type();
+  if (dtype.is_int() || dtype.is_uint()) return e;
+  const bool promote = dtype.is_float16() || dtype.is_bfloat16();
+  if (promote) e = common::cast(e, common::F32());
+  auto rounded =
+      ir::Call::Make(e.type(),
+                     e.type().is_float(64) ? "nearbyint" : "nearbyintf",
+                     {e},
+                     {},
+                     ir::CallType::Extern,
+                     ir::FunctionRef(),
+                     0,
+                     {{"vectorizable", false}});
+  return promote ? common::cast(rounded, dtype) : rounded;
+}
 
 #define EXTERN_BINARY_CALL_IMP(name__, target__)                              \
   Expr name__(Expr a, Expr b) {                                               \
