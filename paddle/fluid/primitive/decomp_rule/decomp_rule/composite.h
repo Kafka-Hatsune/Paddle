@@ -1421,7 +1421,10 @@ Tensor baddbmm_decomp(const Tensor& input,
                       const double alpha) {
   int64_t batch_size = x.shape()[0];
   Tensor x_y_mat;
-  if (batch_size == 0) {
+  if (batch_size < 0) {
+    // A symbolic batch cannot be unrolled into a list of slices.
+    x_y_mat = bmm_decomp<T>(x, y);
+  } else if (batch_size == 0) {
     x_y_mat = full<T>(
         {x.shape()[0], x.shape()[1], y.shape()[2]}, 0, x.dtype(), x.place());
   } else {
