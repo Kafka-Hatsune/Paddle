@@ -132,5 +132,39 @@ class TestFunctionalConv1DTranspose_ZeroSize2(
         self.np_out = np.zeros([2, 0, 4])
 
 
+class TestDilatedGroupedTranspose(TestCase):
+    def test_forward_and_grad(self):
+        # Dilation two separates the two taps into non-overlapping pairs.
+        for place in get_places():
+            for conv, shape, dilation in [
+                (F.conv1d_transpose, [2], 2),
+                (F.conv2d_transpose, [2, 1], (2, 1)),
+                (F.conv2d_transpose, [1, 2], (1, 2)),
+            ]:
+                with (
+                    self.subTest(place=place, dilation=dilation),
+                    dg.guard(place),
+                ):
+                    x = paddle.to_tensor(
+                        np.arange(1, 5, dtype="float32").reshape(1, 2, *shape),
+                        stop_gradient=False,
+                    )
+                    w = paddle.to_tensor(
+                        np.arange(2, 6, dtype="float32").reshape(2, 1, *shape),
+                        stop_gradient=False,
+                    )
+                    y = conv(x, w, groups=2, dilation=dilation)
+                    y.sum().backward()
+                    np.testing.assert_allclose(
+                        y.numpy().ravel(), [2, 4, 3, 6, 12, 16, 15, 20]
+                    )
+                    np.testing.assert_allclose(
+                        x.grad.numpy().ravel(), [5, 5, 9, 9]
+                    )
+                    np.testing.assert_allclose(
+                        w.grad.numpy().ravel(), [3, 3, 7, 7]
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
