@@ -17,6 +17,7 @@ import unittest
 import numpy as np
 from dygraph_to_static_utils import (
     Dy2StTestBase,
+    test_ast_only,
 )
 
 import paddle
@@ -40,6 +41,49 @@ class SimpleNet(paddle.nn.Layer):
 
 
 class TestGradientAggregationInDy2Static(Dy2StTestBase):
+    @test_ast_only
+    def test_unused_auxiliary_outputs(self):
+        def forward(x, cache):
+            return x * x, (cache[:1], cache[1:])
+
+        fn = paddle.jit.to_static(forward, full_graph=True)
+        x = paddle.to_tensor([2.0, 3.0], stop_gradient=False)
+        for branch in ("unused", "zero", "other", "used"):
+            y = paddle.ones([2])
+            y.stop_gradient = False
+            seen = []
+            y.register_hook(lambda g: seen.append(g))
+            main, (a, b) = fn(x, y * 2)
+            loss = main.sum()
+            if branch == "zero":
+                loss = loss + a.sum() * 0.0
+            elif branch == "other":
+                loss = loss + y.sum()
+            elif branch == "used":
+                loss = loss + b.sum()
+            loss.backward()
+            if branch == "unused":
+                self.assertIsNone(y.grad)
+                self.assertEqual(len(seen), 0)
+            else:
+                expected = {"zero": [0, 0], "other": [1, 1], "used": [0, 2]}
+                np.testing.assert_array_equal(y.grad.numpy(), expected[branch])
+                self.assertEqual(len(seen), 1)
+        np.testing.assert_array_equal(x.grad.numpy(), [16, 24])
+
+    @test_ast_only
+    def test_unused_singular_output(self):
+        def forward(x, y):
+            return x * x, paddle.sqrt(y)
+
+        fn = paddle.jit.to_static(forward, full_graph=True)
+        x = paddle.to_tensor([2.0, 3.0], stop_gradient=False)
+        y = paddle.to_tensor([0.0, 0.0], stop_gradient=False)
+        first, _ = fn(x, y)
+        first.sum().backward()
+        np.testing.assert_array_equal(x.grad.numpy(), [4, 6])
+        self.assertIsNone(y.grad)
+
     def test_to_static(self):
         def simplenet_grad(inp, to_static=False):
             net = SimpleNet()
