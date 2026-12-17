@@ -4,6 +4,9 @@ if(WITH_TESTING AND WITH_CINN)
 
   paddle_test(test_dialect_convert SRCS dialect_convert_test.cc)
 
+  paddle_test(refresh_combine_pattern_test SRCS refresh_combine_pattern_test.cc
+              DEPS cinn_transforms)
+
   paddle_test(test_add_broadcast_to_elementwise SRCS
               add_broadcast_to_elementwise_test.cc)
 
