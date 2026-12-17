@@ -364,7 +364,9 @@ std::vector<ir::stmt::StmtRef> _LoweredFunc_::CudaAliasVarStmts() const {
   std::vector<ir::stmt::StmtRef> res;
   auto write_teller = ir::ir_utils::CollectTensorNeedsWrite(&body);
 
-  auto tensors = CollectAllTensorReference();
+  // Tensor compute bodies may still reference placeholders from before fusion.
+  // Only the tensors in the lowered kernel determine its argument aliases.
+  auto tensors = CollectAllTensorReference(/*with_expr_gen_tensor=*/false);
   std::sort(tensors.begin(),
             tensors.end(),
             [](const Tensor& a, const Tensor& b) { return a->name < b->name; });

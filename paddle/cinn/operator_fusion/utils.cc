@@ -93,10 +93,12 @@ std::unordered_set<pir::Operation*> GetGroupOutputOps(
   auto ops_set = ToUnorderedSet(ops);
   std::unordered_set<pir::Operation*> output_ops;
   for (auto* op : ops) {
-    if (op->HasTrait<paddle::dialect::InplaceTrait>()) {
-      if (is_global_inplace_op(op, ops_set)) output_ops.insert(op);
+    if (op->HasTrait<paddle::dialect::InplaceTrait>() &&
+        is_global_inplace_op(op, ops_set)) {
+      output_ops.insert(op);
       continue;
     }
+    // A local in-place destination can still have users outside the group.
     for (size_t i = 0; i < op->num_results(); ++i) {
       auto result = op->result(i);
       if (!result) continue;
