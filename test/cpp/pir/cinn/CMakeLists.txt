@@ -4,6 +4,9 @@ if(WITH_TESTING AND WITH_CINN)
 
   paddle_test(test_dialect_convert SRCS dialect_convert_test.cc)
 
+  paddle_test(elementwise_pow_rewrite_test SRCS elementwise_pow_rewrite_test.cc
+              DEPS cinn_transforms)
+
   paddle_test(test_add_broadcast_to_elementwise SRCS
               add_broadcast_to_elementwise_test.cc)
 
