@@ -1426,15 +1426,11 @@ void Reduce::Verify() const {
                         body.type().to_string().c_str()));
 }
 
-Select::Select(Expr condition, Expr true_value, Expr false_value)
-    : ExprNode<Select>(true_value.type()),
-      condition(condition),
-      true_value(true_value),
-      false_value(false_value) {
-  auto promote_args =
-      std::move(ir::TryElevateInt32ToInt64({true_value, false_value}));
-  true_value = promote_args.at(0);
-  false_value = promote_args.at(1);
+Select::Select(Expr condition, Expr true_expr, Expr false_expr)
+    : ExprNode<Select>(true_expr.type()), condition(condition) {
+  auto promote_args = ir::TryElevateInt32ToInt64({true_expr, false_expr});
+  true_value = std::move(promote_args.at(0));
+  false_value = std::move(promote_args.at(1));
   PADDLE_ENFORCE_EQ(true_value.type(),
                     false_value.type(),
                     ::common::errors::InvalidArgument(
