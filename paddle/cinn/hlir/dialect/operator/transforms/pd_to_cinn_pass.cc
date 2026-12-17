@@ -686,7 +686,7 @@ class PowOpPattern : public pir::OpRewritePattern<paddle::dialect::PowOp> {
                pir::PatternRewriter &rewriter) const override {
     auto factor = op->attribute("y").dyn_cast<pir::FloatAttribute>().data();
     auto full_op = rewriter.Build<paddle::dialect::FullOp>(
-        std::vector<int64_t>({1}),
+        std::vector<int64_t>{},
         factor,
         pir::GetValueDtype(op->operand_source(0)),
         phi::CPUPlace());
