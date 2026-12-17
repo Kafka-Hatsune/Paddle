@@ -25,6 +25,26 @@ import paddle
 
 class TestInplaceAssign(Dy2StTestBase):
     @test_ast_only
+    def test_assign_saved_aliases(self):
+        def func(x, z):
+            dst = paddle.zeros_like(x)
+            result = paddle.assign(x, output=dst)
+            # Both operands must be saved for add_grad. Only the destination
+            # contributes a gradient to x in this example.
+            result.stop_gradient = True
+            return (dst + result) * z
+
+        x = paddle.ones([2, 3])
+        z = paddle.full([2, 3], 3.0)
+        x.stop_gradient = False
+        z.stop_gradient = False
+        y = paddle.jit.to_static(func, full_graph=True)(x, z)
+        y.sum().backward()
+        np.testing.assert_allclose(y.numpy(), 6.0)
+        np.testing.assert_allclose(x.grad.numpy(), 3.0)
+        np.testing.assert_allclose(z.grad.numpy(), 2.0)
+
+    @test_ast_only
     def test_case0(self):
         a = paddle.ones((1024, 2)) * 1
         b = paddle.ones((1024, 3)) * 2
