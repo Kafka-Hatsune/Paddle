@@ -49,8 +49,13 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")
 endif()
 # patch
 file(TO_NATIVE_PATH ${PADDLE_SOURCE_DIR}/patches/glog/indent.patch log_indent)
-set(GLOG_PATCH_COMMAND git checkout -- . && git apply --check ${log_indent} &&
-                       git apply ${log_indent})
+# A static glog can be linked into several shared libraries. Use one
+# initialization guard for the shared storage of each string flag.
+file(TO_NATIVE_PATH ${PADDLE_SOURCE_DIR}/patches/glog/string_flag_storage.patch
+     log_storage)
+set(GLOG_PATCHES ${log_indent} ${log_storage})
+set(GLOG_PATCH_COMMAND git checkout -- . && git apply --check ${GLOG_PATCHES}
+                       && git apply ${GLOG_PATCHES})
 ExternalProject_Add(
   extern_glog
   ${EXTERNAL_PROJECT_LOG_ARGS} ${SHALLOW_CLONE}
@@ -62,6 +67,7 @@ ExternalProject_Add(
   COMMAND ${GLOG_PATCH_COMMAND}
   CMAKE_ARGS -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
              -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+             -DCMAKE_CXX_STANDARD=17
              -DCMAKE_CXX_FLAGS=${GLOG_CMAKE_CXX_FLAGS}
              -DCMAKE_CXX_FLAGS_RELEASE=${CMAKE_CXX_FLAGS_RELEASE}
              -DCMAKE_CXX_FLAGS_DEBUG=${CMAKE_CXX_FLAGS_DEBUG}
