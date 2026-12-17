@@ -15,10 +15,12 @@
 #include "paddle/cinn/hlir/pe/elementwise.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "paddle/cinn/common/dim_expr_converter.h"
 #include "paddle/cinn/common/integer_set.h"
+#include "paddle/cinn/common/ir_util.h"
 #include "paddle/cinn/hlir/framework/pir/trivial_op_util.h"
 #include "paddle/cinn/hlir/op/op_util.h"
 #include "paddle/cinn/ir/op/ir_operators.h"
@@ -125,6 +127,26 @@ HLIR_IMP_UNARY_PE(Rsqrt);
 HLIR_IMP_UNARY_PE(Cbrt);
 HLIR_IMP_UNARY_PE(Clz);
 HLIR_IMP_UNARY_PE(Popc);
+
+std::vector<ir::Tensor> RoundToDecimals(const ir::Tensor& A,
+                                        int decimals,
+                                        const std::string& output_name) {
+  const auto dtype = A->type();
+  if (dtype.is_int() || dtype.is_uint()) return Identity(A, output_name);
+  const bool promote = dtype.is_float16() || dtype.is_bfloat16();
+  const auto type = promote ? common::F32() : dtype;
+  const double factor = std::pow(10.0, std::abs(static_cast<double>(decimals)));
+  const auto scale = common::make_const(type, factor);
+  auto fn = [=](const std::vector<Expr>& indices) {
+    Expr x = A(indices);
+    if (promote) x = common::cast(x, type);
+    auto scaled = decimals > 0 ? x * scale : x / scale;
+    auto rounded = lang::Round(scaled);
+    auto result = decimals > 0 ? rounded / scale : rounded * scale;
+    return promote ? common::cast(result, dtype) : result;
+  };
+  return {Compute(A->shape, fn, output_name)};
+}
 
 ir::Tensor Squeeze(const ir::Tensor& A,
                    const std::vector<int>& axes,
