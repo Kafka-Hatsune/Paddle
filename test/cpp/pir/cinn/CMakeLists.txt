@@ -15,6 +15,9 @@ if(WITH_TESTING AND WITH_CINN)
 
   paddle_test(test_pir_all_path SRCS pir_all_path_test.cc DEPS cinn_transforms)
 
+  paddle_test(atan2_rewrite_test SRCS atan2_rewrite_test.cc DEPS
+              cinn_transforms)
+
   paddle_test(test_symbolic_lower SRCS symbolic_lower_test.cc)
 
   paddle_test(test_pir_build_cinn_pass SRCS build_cinn_pass_test.cc)
