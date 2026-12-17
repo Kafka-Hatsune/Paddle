@@ -4285,6 +4285,14 @@ void ReduceInferMeta(const MetaTensor& x,
   ReduceInferMetaBase(x, axis, keep_dim, reduce_all, out);
 }
 
+void LogicalReduceInferMeta(const MetaTensor& x,
+                            const std::vector<int64_t>& axis,
+                            bool keep_dim,
+                            MetaTensor* out) {
+  ReduceInferMeta(x, axis, keep_dim, out);
+  out->set_dtype(DataType::BOOL);
+}
+
 void AMinMaxInferMeta(const MetaTensor& x,
                       const std::vector<int64_t>& axis,
                       bool keep_dim,

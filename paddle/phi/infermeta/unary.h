@@ -677,6 +677,11 @@ PADDLE_API void ReduceInferMeta(const MetaTensor& x,
                                 bool keep_dim,
                                 MetaTensor* out);
 
+PADDLE_API void LogicalReduceInferMeta(const MetaTensor& x,
+                                       const std::vector<int64_t>& axis,
+                                       bool keep_dim,
+                                       MetaTensor* out);
+
 PADDLE_API void ReduceInferMetaBase(const MetaTensor& x,
                                     const std::vector<int64_t>& axis,
                                     bool keep_dim,

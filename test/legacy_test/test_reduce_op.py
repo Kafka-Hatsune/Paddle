@@ -2322,6 +2322,41 @@ class TestAllAPI_Compatibility(unittest.TestCase):
                 np.testing.assert_allclose(out, ref_out)
 
 
+class TestLogicalReducePrim(unittest.TestCase):
+    def test_nonzero_and_result_dtype(self):
+        from paddle.decomposition import decompose
+
+        self.addCleanup(
+            core._set_prim_forward_enabled, core._is_fwd_prim_enabled()
+        )
+        core._set_prim_forward_enabled(True)
+        for dtype in ['bool', 'int32', 'int64', 'float32', 'float64']:
+            with self.subTest(dtype=dtype), paddle.pir_utils.IrGuard():
+                values = np.array([[0, 0], [1, -1], [0, 1]], dtype=dtype)
+                if dtype.startswith('float'):
+                    values[2, 1] = 1e-18
+                program = paddle.static.Program()
+                with paddle.static.program_guard(program):
+                    x = paddle.static.data('x', [3, 2], dtype)
+                    x.stop_gradient = False
+                    self.assertEqual(paddle.all(x, axis=1).dtype, paddle.bool)
+                    out = paddle.any(x, axis=-1, keepdim=True)
+                    self.assertEqual(out.dtype, paddle.bool)
+                    (out,) = decompose(program, [out])
+                    self.assertTrue(out.stop_gradient)
+                    self.assertNotIn(
+                        'pd_op.any',
+                        [op.name() for op in program.global_block().ops],
+                    )
+                    (actual,) = paddle.static.Executor().run(
+                        program, feed={'x': values}, fetch_list=[out]
+                    )
+                self.assertEqual(actual.dtype, np.bool_)
+                np.testing.assert_array_equal(
+                    actual, values.any(axis=-1, keepdims=True)
+                )
+
+
 class TestAnyAPI(unittest.TestCase):
     def setUp(self):
         np.random.seed(123)
