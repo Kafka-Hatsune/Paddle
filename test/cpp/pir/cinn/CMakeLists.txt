@@ -7,6 +7,9 @@ if(WITH_TESTING AND WITH_CINN)
   paddle_test(refresh_combine_pattern_test SRCS refresh_combine_pattern_test.cc
               DEPS cinn_transforms)
 
+  paddle_test(elementwise_pow_rewrite_test SRCS elementwise_pow_rewrite_test.cc
+              DEPS cinn_transforms)
+
   paddle_test(test_add_broadcast_to_elementwise SRCS
               add_broadcast_to_elementwise_test.cc)
 
