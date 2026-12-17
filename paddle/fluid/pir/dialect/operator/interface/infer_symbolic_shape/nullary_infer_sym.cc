@@ -13,6 +13,10 @@
 // limitations under the License.
 
 #include "paddle/fluid/pir/dialect/operator/interface/infer_symbolic_shape/nullary_infer_sym.h"
+
+#include <cmath>
+#include <limits>
+
 #include "paddle/fluid/pir/dialect/operator/interface/infer_symbolic_shape/infer_sym_utils.h"
 
 namespace paddle::dialect {
@@ -409,17 +413,26 @@ bool FullOpInferSymbolicShape(pir::Operation *op,
   }();
 
   const auto shape_data = [&]() -> symbol::TensorShapeOrDataDimExprs {
+    // DimExpr models integer shape data. Even integral floating-point
+    // operands can have a fractional result (e.g. 1.0 / 2.0).
+    const auto dtype =
+        op->result(0).type().dyn_cast<pir::DenseTensorType>().dtype();
+    if (!dtype.isa<pir::Int32Type>() && !dtype.isa<pir::Int64Type>()) {
+      return symbol::TensorShapeOrDataDimExprs(shape);
+    }
     const auto &value_scalar = attributes.at("value")
                                    .dyn_cast<paddle::dialect::ScalarAttribute>()
                                    .data();
-    // NOTE(Aurelius84): to<int64_t> is a risky operation when Scalar's dtype is
-    // not int32/int64. However, we found Full's Value could be like '3.0' but
-    // used as int.
-    const int64_t value = value_scalar.to<int64_t>();
-    // skip computing data when value is not equal a integer
-    if (value_scalar.to<float>() - value > 1e-6) {
+    // FullOp carries a double even for integer outputs. Check the exclusive
+    // upper bound before casting because INT64_MAX rounds up as a double.
+    const double lower = dtype.isa<pir::Int32Type>()
+                             ? std::numeric_limits<int32_t>::lowest()
+                             : std::numeric_limits<int64_t>::lowest();
+    const double scalar = value_scalar.to<double>();
+    if (!(scalar >= lower && scalar < -lower) || std::trunc(scalar) != scalar) {
       return symbol::TensorShapeOrDataDimExprs(shape);
     }
+    const int64_t value = value_scalar.to<int64_t>();
 
     const size_t shape_size = shape.size();
     // NOTE(Aurelius84): When shape.size()==1, a new std::vector<int64_t> with
