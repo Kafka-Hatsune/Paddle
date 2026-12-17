@@ -13,7 +13,10 @@
 // limitations under the License.
 #pragma once
 
+#include <utility>
+
 #include "paddle/pir/include/core/builtin_op.h"
+#include "paddle/pir/include/core/operation_utils.h"
 #include "paddle/pir/include/pattern_rewrite/pattern_match.h"
 
 class RefreshCombineOpPattern
@@ -22,9 +25,17 @@ class RefreshCombineOpPattern
   using ::pir::OpRewritePattern<::pir::CombineOp>::OpRewritePattern;
   bool MatchAndRewrite(pir::CombineOp op,
                        pir::PatternRewriter& rewriter) const override {
-    auto new_combine_op = rewriter.Build<::pir::CombineOp>(op.inputs());
-    rewriter.ReplaceAllUsesWith(op.result(0), new_combine_op.result(0));
-    rewriter.EraseOp(op);
+    // Infer the metadata without inserting an identical op on every scan.
+    pir::OperationArgument arg(op->info());
+    pir::CombineOp::Build(rewriter, arg, op.inputs());
+    const auto& stop_grad = arg.attributes.at(pir::kStopGradientAttrName);
+    if (op.result(0).type() == arg.output_types.front() &&
+        op->attribute(pir::kStopGradientAttrName) == stop_grad) {
+      return false;
+    }
+    arg.attributes.insert(op->attributes().begin(), op->attributes().end());
+    auto* replacement = rewriter.Build(std::move(arg));
+    rewriter.ReplaceOp(op, {replacement->result(0)});
     return true;
   }
 };
