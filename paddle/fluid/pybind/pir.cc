@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -2292,6 +2293,55 @@ int AppendShadowOutputs(Program *program,
   return counter;
 }
 
+// A fused kernel may take several output gradients yet compute independent
+// input gradients. Record the dependencies on the unfused backward graph.
+static void RecordGradDependencies(Program *backward,
+                                   const std::vector<Value> &out_grads,
+                                   const std::vector<Value> &x_grads,
+                                   const std::vector<Value> &param_grads) {
+  if (out_grads.size() < 2) return;
+  std::unordered_map<Value, std::set<size_t>> deps;
+  for (size_t i = 0; i < out_grads.size(); ++i) {
+    if (!IsFakeValue(out_grads[i])) deps[out_grads[i]].insert(i);
+  }
+  const size_t num_roots = deps.size();
+  if (num_roots < 2) return;
+  for (auto &op : *backward->block()) {
+    // Do not infer independence through control flow or mutable aliases.
+    if (op.num_regions() || op.HasTrait<paddle::dialect::InplaceTrait>())
+      return;
+    std::set<size_t> sources;
+    for (const auto &input : op.operands_source()) {
+      auto it = deps.find(input);
+      if (it != deps.end())
+        sources.insert(it->second.begin(), it->second.end());
+    }
+    if (sources.empty()) continue;
+    for (const auto &result : op.results()) deps.emplace(result, sources);
+  }
+
+  auto *ctx = IrContext::Instance();
+  std::vector<pir::Attribute> rows;
+  bool has_independent_grad = false;
+  for (const auto *grads : {&x_grads, &param_grads}) {
+    for (auto &grad : *grads) {
+      std::vector<pir::Attribute> sources;
+      auto it = deps.find(grad);
+      if (it != deps.end() && it->second.size() < num_roots) {
+        has_independent_grad = true;
+        for (auto idx : it->second) {
+          sources.push_back(pir::Int64Attribute::get(ctx, idx));
+        }
+      }
+      rows.push_back(pir::ArrayAttribute::get(ctx, sources));
+    }
+  }
+  if (has_independent_grad) {
+    backward->module_op()->set_attribute("grad_dependencies",
+                                         pir::ArrayAttribute::get(ctx, rows));
+  }
+}
+
 SplitedResult SplitForwardBackward(
     const Program &program,
     const std::vector<Value> &forward_inputs,
@@ -2504,6 +2554,7 @@ SplitedResult SplitForwardBackward(
   mapping_value(
       forward_outputs_grads, backward_value_map, bo_g);    // write 'bo_g'
   mapping_value(forward_outputs, backward_value_map, bo);  // write 'bo'
+  RecordGradDependencies(backward_program.get(), bo_g, bx_g, bp_g);
   mapping_value(
       GetNoNeedBufferValue(program.block(), backward_range, saved_aliases),
       forward_value_map,
