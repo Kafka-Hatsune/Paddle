@@ -24,14 +24,10 @@ namespace details {
 
 template <typename T>
 Tensor any_decomp(const Tensor& x, const IntArray& axis, bool keepdim) {
-  auto org_dtype = x.dtype();
-
-  auto res = cast<T>(sum<T>(x, axis, org_dtype, keepdim), DataType::BOOL);
-  if (org_dtype != DataType::BOOL) {
-    return cast<T>(res, org_dtype);
-  } else {
-    return res;
-  }
+  // Count true predicates: summing signed inputs can cancel nonzero values.
+  auto predicate = x.dtype() == DataType::BOOL ? x : cast<T>(x, DataType::BOOL);
+  auto count = sum<T>(predicate, axis, DataType::INT64, keepdim);
+  return not_equal<T>(count, full_scalar<T>(0, count.dtype(), x.place()));
 }
 
 template <typename T>
