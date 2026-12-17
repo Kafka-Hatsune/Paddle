@@ -704,13 +704,12 @@ class ElementwisePowOpPattern
   using pir::OpRewritePattern<
       paddle::dialect::ElementwisePowOp>::OpRewritePattern;
 
-  bool Match(paddle::dialect::ElementwisePowOp op) const override {
-    const bool is_denied = CompatibleInfo::IsDeniedForCinn(*op.operation());
-    return !is_denied && IsDefinedBy<FullOp>(op, 1);
-  }
-
-  void Rewrite(paddle::dialect::ElementwisePowOp op,
-               pir::PatternRewriter &rewriter) const override {
+  bool MatchAndRewrite(paddle::dialect::ElementwisePowOp op,
+                       pir::PatternRewriter &rewriter) const override {
+    if (CompatibleInfo::IsDeniedForCinn(*op.operation()) ||
+        !IsDefinedBy<FullOp>(op, 1)) {
+      return false;
+    }
     auto y_op = op->operand_source(1)
                     .defining_op()
                     ->dyn_cast<paddle::dialect::FullOp>();
@@ -733,7 +732,10 @@ class ElementwisePowOpPattern
           rewriter.Build<paddle::dialect::SqrtOp>(op->operand_source(0));
       rewriter.ReplaceAllUsesWith(op.result(0), sqrt.result(0));
       rewriter.EraseOp(op);
+    } else {
+      return false;
     }
+    return true;
   }
 };
 
