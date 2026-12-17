@@ -411,8 +411,6 @@ def append_backward_ops(
         output_grads = []
         if op.name() == "pd_op.array_write_":
             output_list = [op.operand_source(0)]
-        elif op.name() == "pd_op.assign_out_":
-            output_list = [op.operand_source(1)]
         else:
             output_list = op.results()
 
@@ -424,6 +422,17 @@ def append_backward_ops(
             value = return_map_value(
                 value, state.inside_value_to_outside_value_map
             )
+
+            if op.name() == "pd_op.assign_out_":
+                # Both the returned value and reads of the overwritten buffer
+                # contribute to this write, but not to earlier writes.
+                dst = return_map_value(
+                    op.operand_source(1),
+                    state.inside_value_to_outside_value_map,
+                )
+                grads = state.value_to_valuegrad
+                if dst in grads and not dst.is_same(value):
+                    grads[value].extend(grads.pop(dst))
 
             if (
                 value in state.value_to_valuegrad
