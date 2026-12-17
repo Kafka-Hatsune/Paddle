@@ -56,7 +56,7 @@ bool ReplaceWithFullOp(pir::Operation* op,
     auto full_op = rewriter->Build<paddle::dialect::FullOp>(
         phi::vectorize(tensor_type.dims()), 0.0, phi_dtype);
 
-    rewriter->ReplaceAllUsesWith(op->result(0), full_op.result(0));
+    rewriter->ReplaceOp(op, {full_op.result(0)});
 
     return true;
   }
