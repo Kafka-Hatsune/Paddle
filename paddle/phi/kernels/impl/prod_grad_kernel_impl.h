@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include "paddle/common/flags.h"
 #include "paddle/phi/common/int_array.h"
 #include "paddle/phi/core/tensor_utils.h"
@@ -30,6 +32,7 @@
 #include "paddle/phi/kernels/prod_grad_kernel.h"
 #include "paddle/phi/kernels/reshape_kernel.h"
 #include "paddle/phi/kernels/slice_kernel.h"
+#include "paddle/phi/kernels/transpose_kernel.h"
 
 COMMON_DECLARE_bool(use_accuracy_compatible_kernel);
 
@@ -115,6 +118,58 @@ DenseTensor ProdSafeZerosBackward(const Context& dev_ctx,
   return Multiply<T, Context>(dev_ctx, grad, product);
 }
 
+// The derivative along one slice is the product of all entries except
+// the current one. Using out / x instead gives 0/0 at zeros, and loses
+// representable gradients if out underflows. Use two exclusive scans.
+template <typename T, typename Context>
+void ProdGradByScan(const Context& dev_ctx,
+                    const DenseTensor& x,
+                    const DenseTensor& out_grad,
+                    const IntArray& dims,
+                    bool reduce_all,
+                    DenseTensor* x_grad) {
+  DenseTensor input = x;
+  DenseTensor grad = out_grad;
+  std::vector<int> inverse;
+  DDim permuted_shape = x.dims();
+  int axis = 0;
+  if (reduce_all) {
+    input.Resize({x.numel()});
+  } else if (dims.size() == 1) {
+    axis = static_cast<int>(dims[0]);
+    if (axis < 0) axis += x.dims().size();
+  } else {
+    // Group each reduction slice on the last axis. The other dimensions
+    // retain their order, so the gradient can be viewed as a column.
+    std::vector<int> perm(x.dims().size());
+    funcs::GetShuffledDim(x.dims(), &permuted_shape, dims.GetData(), &perm);
+    if (!std::is_sorted(perm.begin(), perm.end())) {
+      input = Transpose<T, Context>(dev_ctx, x, perm);
+      inverse.resize(perm.size());
+      for (size_t i = 0; i < perm.size(); ++i) inverse[perm[i]] = i;
+    }
+    input.Resize({out_grad.numel(), x.numel() / out_grad.numel()});
+    axis = 1;
+  }
+  auto grad_shape = input.dims();
+  grad_shape[axis] = 1;
+  grad.Resize(grad_shape);
+  DenseTensor left, right;
+  left.Resize(input.dims());
+  right.Resize(input.dims());
+  CumprodKernel<T, Context>(dev_ctx, input, axis, true, false, &left);
+  CumprodKernel<T, Context>(dev_ctx, input, axis, true, true, &right);
+  auto products = Multiply<T, Context>(dev_ctx, left, right);
+  if (inverse.empty()) {
+    Multiply<T, Context>(dev_ctx, products, grad, x_grad);
+    x_grad->Resize(x.dims());
+  } else {
+    auto shuffled = Multiply<T, Context>(dev_ctx, products, grad);
+    shuffled.Resize(permuted_shape);
+    Transpose<T, Context>(dev_ctx, shuffled, inverse, x_grad);
+  }
+}
+
 template <typename T, typename Context>
 void ProdGradKernel(const Context& dev_ctx,
                     const DenseTensor& x,
@@ -130,6 +185,13 @@ void ProdGradKernel(const Context& dev_ctx,
   }
   reduce_all = recompute_reduce_all(x, dims, reduce_all);
 
+  // Preserve the existing single-axis compatibility path.
+  if (IsFloatingType(x.dtype()) && x.dtype() == out_grad.dtype() &&
+      (!FLAGS_use_accuracy_compatible_kernel ||
+       (!reduce_all && dims.size() > 1))) {
+    ProdGradByScan<T, Context>(dev_ctx, x, out_grad, dims, reduce_all, x_grad);
+    return;
+  }
   if (FLAGS_use_accuracy_compatible_kernel) {
     if (reduce_all) {
       if (x.dims().size() == 0) {
