@@ -104,6 +104,20 @@ class TestAtan2_int64(TestAtan2_float):
         self.dtype = np.int64
 
 
+class TestAtan2IntegerPrecision(unittest.TestCase):
+    def test_float64_output(self):
+        for dtype in (np.int32, np.int64):
+            y = np.array([1, -2, 16777217, 0], dtype=dtype)
+            x = np.array([2, -1, 16777216, -1], dtype=dtype)
+            expected = np.arctan2(y.astype('float64'), x.astype('float64'))
+            with self.subTest(dtype=dtype), paddle.base.dygraph.guard():
+                actual = paddle.atan2(paddle.to_tensor(y), paddle.to_tensor(x))
+                self.assertEqual(actual.dtype, paddle.float64)
+                np.testing.assert_allclose(
+                    actual.numpy(), expected, rtol=1e-13, atol=1e-13
+                )
+
+
 class TestAtan2API(unittest.TestCase):
     def init_dtype(self):
         self.dtype = 'float64'
