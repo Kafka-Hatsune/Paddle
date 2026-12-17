@@ -70,15 +70,20 @@ void CholeskySolveGradKernel(const Context& dev_ctx,
   DenseTensor dx_bst = Empty<T, Context>(dev_ctx, x_bst_dims);
   CholeskySolveKernel<T, Context>(dev_ctx, dout, y_bst, upper, &dx_bst);
 
-  // get 'dx' according to 'dx_bst'
-  dx->Resize(x.dims());
-  dev_ctx.template Alloc<T>(dx);
-  if (dx_bst.dims() == x.dims()) {
-    Copy<Context>(dev_ctx, dx_bst, dev_ctx.GetPlace(), false, dx);
-  } else {
-    funcs::MatrixReduceSumFunctor<T, Context> functor;
-    functor(dev_ctx, dx_bst, dx);
+  // dy needs the uncontracted solve even when dx was not requested.
+  if (dx) {
     dx->Resize(x.dims());
+    dev_ctx.template Alloc<T>(dx);
+    if (dx_bst.dims() == x.dims()) {
+      Copy<Context>(dev_ctx, dx_bst, dev_ctx.GetPlace(), false, dx);
+    } else {
+      funcs::MatrixReduceSumFunctor<T, Context> functor;
+      functor(dev_ctx, dx_bst, dx);
+      dx->Resize(x.dims());
+    }
+  }
+  if (!dy) {
+    return;
   }
 
   // calculate out's conjugate for complex

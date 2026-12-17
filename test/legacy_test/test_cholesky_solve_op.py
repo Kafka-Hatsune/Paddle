@@ -214,6 +214,26 @@ class TestCholeskySolveAPI(unittest.TestCase):
         for idx, place in enumerate(self.place):
             run(place)
 
+    def test_optional_gradients(self):
+        def backward(need_x, need_y):
+            x = paddle.to_tensor([[[4.0], [9.0]]], stop_gradient=not need_x)
+            y = paddle.to_tensor(
+                [[[2.0, 0.0], [0.5, 3.0]], [[1.0, 0.0], [1.0, 2.0]]],
+                stop_gradient=not need_y,
+            )
+            paddle.linalg.cholesky_solve(x, y).sum().backward()
+            return x.grad, y.grad
+
+        for place in self.place:
+            with self.subTest(place=place), base.dygraph.guard(place):
+                dx, dy = backward(True, True)
+                only_x, no_y = backward(True, False)
+                no_x, only_y = backward(False, True)
+                self.assertIsNone(no_x)
+                self.assertIsNone(no_y)
+                np.testing.assert_allclose(only_x.numpy(), dx.numpy())
+                np.testing.assert_allclose(only_y.numpy(), dy.numpy())
+
     # test input with broadcast
     def test_broadcast(self):
         def run(place):
