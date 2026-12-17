@@ -16,11 +16,48 @@
 
 #include <algorithm>
 
+#include "paddle/fluid/eager/api/utils/global_utils.h"
 #include "paddle/fluid/eager/grad_node_info.h"
 #include "paddle/fluid/eager/tensor_wrapper.h"
 #include "paddle/fluid/eager/to_static/run_program_impl.h"
 #include "paddle/fluid/eager/to_static/run_program_utils.h"
+#include "paddle/phi/api/all.h"
 #include "paddle/phi/core/platform/profiler/event_tracing.h"
+
+// The flags describe whether the caller supplied an output gradient.
+// They must be captured before filling missing gradients with zeros.
+static void FeedGradSumMasks(const paddle::framework::AttributeMap &attrs,
+                             const std::vector<paddle::Tensor> &roots,
+                             paddle::framework::Scope *scope) {
+  const auto &program = PADDLE_GET_CONST(std::shared_ptr<pir::Program>,
+                                         attrs.at("backward_program"));
+  auto module = program->module_op();
+  if (!module->HasAttribute("grad_sum_masks")) return;
+  auto masks =
+      module->attribute("grad_sum_masks").dyn_cast<pir::ArrayAttribute>();
+  paddle::Tensor flags[2];
+  for (size_t i = 0; i < masks.size(); ++i) {
+    auto row = masks[i].dyn_cast<pir::ArrayAttribute>();
+    auto name = row[0].dyn_cast<pir::StrAttribute>().AsString();
+    bool active = false;
+    for (size_t j = 1; j < row.size(); ++j) {
+      auto idx = row[j].dyn_cast<pir::Int64Attribute>().data();
+      if (roots.at(idx).defined()) {
+        active = true;
+        break;
+      }
+    }
+    if (!flags[active].defined()) {
+      flags[active] = paddle::experimental::full(
+          {},
+          active,
+          phi::DataType::BOOL,
+          egr::Controller::Instance().GetExpectedPlace());
+    }
+    auto *out = scope->VarLockFree(name)->GetMutable<phi::DenseTensor>();
+    *out = *std::static_pointer_cast<phi::DenseTensor>(flags[active].impl());
+  }
+}
 
 // RunProgram pads absent output gradients with zeros to execute a single
 // backward program. Do not propagate the result of a disconnected branch.
@@ -152,6 +189,9 @@ GradNodeRunProgram::operator()(
     phi::RecordEvent record_event(
         "construct_grad_tensor", phi::TracerEventType::UserDefined, 1);
 
+    if (hooked_grads[0].size() > 1) {
+      FeedGradSumMasks(prog_attrs_, hooked_grads[0], step_scope_.at(0));
+    }
     egr::EagerUtils::FillZeroForEmptyOptionalGradInput(&hooked_grads[0],
                                                        this->InputMeta()[0]);
     VLOG(3) << "hooked_grads[0].size() : " << hooked_grads[0].size();
