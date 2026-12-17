@@ -710,6 +710,14 @@ class ElementwisePowOpPattern
         !IsDefinedBy<FullOp>(op, 1)) {
       return false;
     }
+    // Replacing pow(x, y) with an operation on x must preserve the
+    // broadcasted shape, including the rank of leading singleton axes.
+    const auto x = pir::GetShapeFromValue(op.operand_source(0));
+    const auto y = pir::GetShapeFromValue(op.operand_source(1));
+    if (y.size() > x.size()) return false;
+    for (size_t i = 0; i < y.size(); ++i) {
+      if (y[i] != 1 && y[i] != x[x.size() - y.size() + i]) return false;
+    }
     auto y_op = op->operand_source(1)
                     .defining_op()
                     ->dyn_cast<paddle::dialect::FullOp>();
