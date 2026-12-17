@@ -20,6 +20,22 @@ import paddle
 from paddle.static import InputSpec
 
 
+class TestReshapeElementCount(unittest.TestCase):
+    def test_shape_tensor(self):
+        def func(x, shape):
+            return (x + 1).reshape(shape).transpose([0, 3, 1, 2])
+
+        x = paddle.arange(48, dtype='float32').reshape([1, 16, 3])
+        valid = paddle.to_tensor([1, 4, 4, 3], dtype='int32')
+        invalid = paddle.to_tensor([1, 4, 2, 3], dtype='int32')
+        net = paddle.jit.to_static(func, full_graph=True, backend='CINN')
+        expected = func(x, valid).numpy()
+        np.testing.assert_array_equal(net(x, valid).numpy(), expected)
+        with self.assertRaisesRegex(ValueError, 'capacity'):
+            net(x, invalid)
+        np.testing.assert_array_equal(net(x, valid).numpy(), expected)
+
+
 class ReshapeCase(paddle.nn.Layer):
     def __init__(self):
         super().__init__()
