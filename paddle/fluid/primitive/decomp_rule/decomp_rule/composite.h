@@ -1090,9 +1090,11 @@ Tensor sigmoid_cross_entropy_with_logits_decomp(
     auto term2 = log<T>(exp<T>(-max_val) + exp<T>(-x - max_val));
     tmp_out = term1 + pos_weight_tensor * (term2 + max_val);
   } else {
-    auto term1 = where<T>(x > zero, x, zero);
+    auto positive = x > zero;
+    auto term1 = where<T>(positive, x, zero);
     auto term2 = x * label;
-    auto term3 = log<T>(one + exp<T>(-abs<T>(x)));
+    // Use the same branch at zero so the derivative is 0.5 - label.
+    auto term3 = log<T>(one + exp<T>(where<T>(positive, -x, x)));
     tmp_out = term1 - term2 + term3;
   }
   const Tensor ignore_index_tensor =

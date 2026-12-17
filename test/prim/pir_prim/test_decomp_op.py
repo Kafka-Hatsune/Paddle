@@ -14,6 +14,8 @@
 
 import unittest
 
+import numpy as np
+
 import paddle
 from paddle.decomposition import decompose
 from paddle.framework import core
@@ -42,6 +44,35 @@ def get_ir_program():
         op.op_role = 1
 
     return pir_program
+
+
+class TestSigmoidCrossEntropyAtZero(unittest.TestCase):
+    def test_zero_logit_grad(self):
+        with paddle.pir_utils.IrGuard():
+            program = paddle.static.Program()
+            with paddle.static.program_guard(program):
+                x = paddle.static.data("x", [2], "float32")
+                x.stop_gradient = False
+                labels = paddle.to_tensor([0.125, 0.875])
+                loss = paddle.nn.functional.binary_cross_entropy_with_logits(
+                    x, labels, reduction='none'
+                )
+                self.addCleanup(
+                    core._set_prim_forward_enabled, core._is_fwd_prim_enabled()
+                )
+                core._set_prim_forward_enabled(True)
+                (loss,) = decompose(program, [loss])
+                self.assertNotIn(
+                    "pd_op.sigmoid_cross_entropy_with_logits",
+                    [op.name() for op in program.global_block().ops],
+                )
+                (dx,) = paddle.static.gradients(loss.sum(), [x])
+                (grad,) = paddle.static.Executor().run(
+                    program,
+                    feed={'x': np.array([0.0, -0.0], dtype='float32')},
+                    fetch_list=[dx],
+                )
+                self.assertEqual(grad.tolist(), [0.375, -0.375])
 
 
 class TestBuildOp(unittest.TestCase):
