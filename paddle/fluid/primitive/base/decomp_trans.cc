@@ -162,6 +162,13 @@ static bool check_dynamic_shape(const pir::OpOperand& item,
 }
 
 bool has_decomp_rule(const pir::Operation& op) {
+  // GEMM may skip the product or the addend when its coefficient is zero.
+  // Evaluating both terms first can turn an unused NaN or overflow into NaN.
+  if ((op.name() == "pd_op.addmm" || op.name() == "pd_op.baddbmm") &&
+      (op.attribute<pir::DoubleAttribute>("alpha").data() == 0.0 ||
+       op.attribute<pir::DoubleAttribute>("beta").data() == 0.0)) {
+    return false;
+  }
   pir::IrContext* ctx = pir::IrContext::Instance();
   pir::OpInfo op_info = ctx->GetRegisteredOpInfo(op.name());
   auto decomp_interface_impl =
