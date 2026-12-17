@@ -2293,6 +2293,70 @@ int AppendShadowOutputs(Program *program,
   return counter;
 }
 
+// A missing cotangent is padded with zeros by RunProgram. At a gradient
+// sum a singular derivative on that branch can still contribute 0 * inf.
+// Select zero at the join, without changing explicitly supplied zero roots.
+static void GuardPartialGradSums(
+    Program *backward,
+    const std::unordered_map<Value, std::set<size_t>> &deps) {
+  auto *ctx = IrContext::Instance();
+  pir::Builder builder(ctx);
+  std::map<std::set<size_t>, Value> predicates;
+  std::vector<pir::Attribute> masks;
+  for (auto &op : *backward->block()) {
+    if (!op.isa<paddle::dialect::AddNOp>()) continue;
+    auto result = deps.find(op.result(0));
+    if (result == deps.end() || result->second.size() < 2) continue;
+    const auto &sources = result->second;
+    auto *combine = op.operand_source(0).defining_op();
+    if (!combine || !combine->isa<pir::CombineOp>()) continue;
+
+    auto terms = combine->operands_source();
+    builder.set_insertion_point(&op);
+    bool changed = false;
+    for (auto &term : terms) {
+      auto it = deps.find(term);
+      if (it == deps.end() || it->second == sources ||
+          !term.type().isa<DenseTensorType>() ||
+          !phi::IsFloatingType(pir::GetValueDtype(term))) {
+        continue;
+      }
+      const auto &ids = it->second;
+      // A single scalar feed can serve every term with the same sources.
+      if (!predicates.count(ids)) {
+        auto name = "__dy2st_grad_present_" + std::to_string(backward->id()) +
+                    "_" + std::to_string(masks.size());
+        auto data = builder.Build<paddle::dialect::DataOp>(
+            name, std::vector<int64_t>{}, phi::DataType::BOOL, phi::Place());
+        predicates.emplace(ids, data.result(0));
+        std::vector<pir::Attribute> row{pir::StrAttribute::get(ctx, name)};
+        for (auto idx : ids) {
+          row.push_back(pir::Int64Attribute::get(ctx, idx));
+        }
+        masks.push_back(pir::ArrayAttribute::get(ctx, row));
+      }
+      auto zero = builder.Build<paddle::dialect::FullLikeOp>(term, 0.0f);
+      // The low-level where requires a predicate of the same shape.
+      auto zeros = builder.Build<paddle::dialect::FullLikeOp>(
+          term, 0.0f, phi::DataType::BOOL);
+      auto active = builder.Build<paddle::dialect::LogicalOrOp>(
+          zeros.result(0), predicates.at(ids));
+      term = builder
+                 .Build<paddle::dialect::WhereOp>(
+                     active.result(0), term, zero.result(0))
+                 .result(0);
+      changed = true;
+    }
+    if (changed) {
+      op.operand(0).set_source(builder.Build<pir::CombineOp>(terms).result(0));
+    }
+  }
+  if (!masks.empty()) {
+    backward->module_op()->set_attribute("grad_sum_masks",
+                                         pir::ArrayAttribute::get(ctx, masks));
+  }
+}
+
 // A fused kernel may take several output gradients yet compute independent
 // input gradients. Record the dependencies on the unfused backward graph.
 static void RecordGradDependencies(Program *backward,
@@ -2308,8 +2372,10 @@ static void RecordGradDependencies(Program *backward,
   if (num_roots < 2) return;
   for (auto &op : *backward->block()) {
     // Do not infer independence through control flow or mutable aliases.
-    if (op.num_regions() || op.HasTrait<paddle::dialect::InplaceTrait>())
+    if (op.num_regions() || op.HasAttribute(kAttrOpDistAttr) ||
+        op.HasTrait<paddle::dialect::InplaceTrait>()) {
       return;
+    }
     std::set<size_t> sources;
     for (const auto &input : op.operands_source()) {
       auto it = deps.find(input);
@@ -2320,6 +2386,7 @@ static void RecordGradDependencies(Program *backward,
     for (const auto &result : op.results()) deps.emplace(result, sources);
   }
 
+  GuardPartialGradSums(backward, deps);
   auto *ctx = IrContext::Instance();
   std::vector<pir::Attribute> rows;
   bool has_independent_grad = false;
