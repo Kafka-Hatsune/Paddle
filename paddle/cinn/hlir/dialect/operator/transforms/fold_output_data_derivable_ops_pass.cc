@@ -14,6 +14,7 @@
 
 #include "paddle/cinn/hlir/dialect/operator/transforms/fold_output_data_derivable_ops_pass.h"
 
+#include <limits>
 #include <queue>
 
 #include "paddle/fluid/pir/dialect/operator/ir/op_attribute.h"
@@ -180,7 +181,13 @@ class FoldOutputDataDerivableOps : public pir::RewritePattern {
         }
       }
       pir::Operation* new_op;
-      if (is_all_data_same && result_int_data.size() > 0) {
+      // FullOp takes a double. Use AssignValueOp for integers outside
+      // the range in which every consecutive value is representable.
+      constexpr auto kMaxExact = std::int64_t{1}
+                                 << std::numeric_limits<double>::digits;
+      if (is_all_data_same && !result_int_data.empty() &&
+          result_int_data.front() >= -kMaxExact &&
+          result_int_data.front() <= kMaxExact) {
         // Build a new full op
         double fill_value = result_int_data[0];
         new_op = rewriter.Build<paddle::dialect::FullOp>(
