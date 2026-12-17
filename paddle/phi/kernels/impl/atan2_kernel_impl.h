@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include "paddle/phi/core/dense_tensor.h"
 #include "paddle/phi/core/device_context.h"
 #include "paddle/phi/kernels/atan2_kernel.h"
@@ -46,28 +48,19 @@ struct Atan2Functor {
       : x1_(x1), x2_(x2), out_(out), numel_(numel) {}
 
   HOSTDEVICE void operator()(int64_t idx) const {
-    out_[idx] = static_cast<typename Atan2Out<T>::type>(
-        ::atan2f(static_cast<float>(x1_[idx]), static_cast<float>(x2_[idx])));
+    using OutT = typename Atan2Out<T>::type;
+    if constexpr (std::is_same_v<OutT, double>) {
+      out_[idx] =
+          ::atan2(static_cast<double>(x1_[idx]), static_cast<double>(x2_[idx]));
+    } else {
+      out_[idx] = static_cast<OutT>(
+          ::atan2f(static_cast<float>(x1_[idx]), static_cast<float>(x2_[idx])));
+    }
   }
 
   const T* x1_;
   const T* x2_;
   typename Atan2Out<T>::type* out_;
-  int64_t numel_;
-};
-
-template <>
-struct Atan2Functor<double> {
-  Atan2Functor(const double* x1, const double* x2, double* out, int64_t numel)
-      : x1_(x1), x2_(x2), out_(out), numel_(numel) {}
-
-  HOSTDEVICE void operator()(int64_t idx) const {
-    out_[idx] = ::atan2(x1_[idx], x2_[idx]);
-  }
-
-  const double* x1_;
-  const double* x2_;
-  double* out_;
   int64_t numel_;
 };
 
