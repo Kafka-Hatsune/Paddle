@@ -18,6 +18,7 @@
 #include "paddle/cinn/hlir/dialect/operator/ir/manual_op.h"
 #include "paddle/fluid/pir/dialect/operator/ir/op_attribute.h"
 #include "paddle/fluid/pir/dialect/operator/ir/pd_op.h"
+#include "paddle/phi/common/data_type.h"
 #include "paddle/pir/include/pass/pass.h"
 #include "paddle/pir/include/pass/pass_registry.h"
 #include "paddle/pir/include/pattern_rewrite/pattern_applicator.h"
@@ -53,6 +54,12 @@ bool ReplaceWithFullOp(pir::Operation* op,
   auto tensor_type = out_type.dyn_cast<paddle::dialect::DenseTensorType>();
   if (!(out_type.dyn_cast<pir::ShapedTypeInterface>().IsDynamicShape())) {
     auto phi_dtype = paddle::dialect::TransToPhiDataType(tensor_type.dtype());
+    // For floating-point products the other operand can be NaN, infinity
+    // or negative. Replacing the result with +0 would lose that information.
+    if (!phi::IsIntegerType(phi_dtype) && !(op->isa<paddle::dialect::AddOp>() &&
+                                            phi::IsFloatingType(phi_dtype))) {
+      return false;
+    }
     auto full_op = rewriter->Build<paddle::dialect::FullOp>(
         phi::vectorize(tensor_type.dims()), 0.0, phi_dtype);
 
