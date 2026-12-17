@@ -24,6 +24,7 @@
 #include "paddle/fluid/pir/dialect/operator/ir/op_type.h"
 #include "paddle/fluid/pir/dialect/operator/ir/pd_op.h"
 #include "paddle/fluid/pir/drr/include/drr_match_context.h"
+#include "paddle/fluid/pir/utils/general_functions.h"
 #include "paddle/pir/include/core/builtin_dialect.h"
 #include "paddle/pir/include/pass/pass.h"
 #include "paddle/pir/include/pass/pass_registry.h"
@@ -131,40 +132,31 @@ class MergeCastOpPattern
 
   bool MatchAndRewrite(paddle::dialect::CastOp op,
                        pir::PatternRewriter& rewriter) const override {
-    const auto& IsFloatType = [&]() -> bool {
-      auto in_type = paddle::dialect::TransToPhiDataType(
-          op->operand_source(0)
-              .type()
-              .dyn_cast<paddle::dialect::DenseTensorType>()
-              .dtype());
-      auto out_type = paddle::dialect::TransToPhiDataType(
-          op->result(0)
-              .type()
-              .dyn_cast<paddle::dialect::DenseTensorType>()
-              .dtype());
-
-      return (in_type == phi::DataType::FLOAT16 ||
-              in_type == phi::DataType::FLOAT32 ||
-              out_type == phi::DataType::FLOAT64) &&
-             (out_type == phi::DataType::FLOAT16 ||
-              out_type == phi::DataType::FLOAT32 ||
-              out_type == phi::DataType::FLOAT64);
-    };
-
-    if (!IsFloatType()) {
+    auto* prev = op.operand_source(0).defining_op();
+    if (!prev || !prev->isa<paddle::dialect::CastOp>()) {
       return false;
     }
 
-    if (auto pre_op = (op->operand_source(0).defining_op())
-                          ->template dyn_cast<paddle::dialect::CastOp>()) {
-      op->operand(0).set_source(pre_op->operand_source(0));
-      if (pre_op->use_empty()) {
-        rewriter.EraseOp(pre_op);
-      }
-      return true;
+    // Only bypass a lossless widening cast. The final dtype alone cannot
+    // tell whether the first cast rounded or truncated the input.
+    using phi::DataType;
+    const auto src = pir::GetValueDtype(prev->operand_source(0));
+    const auto mid = pir::GetValueDtype(op.operand_source(0));
+    const auto dst = pir::GetValueDtype(op.result(0));
+    const bool widening =
+        ((src == DataType::FLOAT16 || src == DataType::BFLOAT16) &&
+         (mid == DataType::FLOAT32 || mid == DataType::FLOAT64)) ||
+        (src == DataType::FLOAT32 && mid == DataType::FLOAT64);
+    if (!widening || (dst != DataType::FLOAT16 && dst != DataType::FLOAT32 &&
+                      dst != DataType::FLOAT64)) {
+      return false;
     }
 
-    return false;
+    op->operand(0).set_source(prev->operand_source(0));
+    if (prev->use_empty()) {
+      rewriter.EraseOp(prev);
+    }
+    return true;
   }
 };
 
