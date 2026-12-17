@@ -1,0 +1,11 @@
+diff --git a/src/base/commandlineflags.h b/src/base/commandlineflags.h
+--- a/src/base/commandlineflags.h
++++ b/src/base/commandlineflags.h
+@@ -95,6 +95,6 @@
+ #define DEFINE_string(name, value, meaning)                             \
+   namespace fLS {                                                       \
+-    std::string FLAGS_##name##_buf(value);                              \
++    inline std::string FLAGS_##name##_buf(value);                       \
+     GOOGLE_GLOG_DLL_DECL std::string& FLAGS_##name = FLAGS_##name##_buf; \
+     char FLAGS_no##name;                                                \
+   }                                                                     \

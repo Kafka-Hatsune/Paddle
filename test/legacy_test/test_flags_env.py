@@ -38,6 +38,17 @@ print(v)
 
 
 class TestFlagsEnv(unittest.TestCase):
+    def test_glog_string_flag_at_exit(self):
+        # A heap-backed flag exposes duplicate destruction during shutdown.
+        env = os.environ.copy()
+        env["GLOG_vmodule"] = "paddle_test_unused_module=1"
+        subprocess.run(
+            [sys.executable, "-c", "import paddle"],
+            env=env,
+            check=True,
+            timeout=120,
+        )
+
     @unittest.skipIf(
         not (core.is_compiled_with_cuda() or is_custom_device()),
         "core is not compiled with CUDA",
