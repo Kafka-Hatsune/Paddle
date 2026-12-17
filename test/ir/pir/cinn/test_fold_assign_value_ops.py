@@ -19,6 +19,26 @@ import numpy
 import paddle
 
 
+class TestAssignOutReads(unittest.TestCase):
+    def test_read_after_write(self):
+        def func(x):
+            dst = paddle.zeros_like(x)
+            before = dst * 3
+            paddle.assign(x, output=dst)
+            return before + dst * 2
+
+        x = paddle.to_tensor([[1.0, 2.0], [3.0, 4.0]], stop_gradient=False)
+        net = paddle.jit.to_static(func, full_graph=True, backend="CINN")
+        y = net(x)
+        y.sum().backward()
+        numpy.testing.assert_array_equal(y.numpy(), 2 * x.numpy())
+        numpy.testing.assert_array_equal(
+            x.grad.numpy(), numpy.full([2, 2], 2.0)
+        )
+        with paddle.no_grad():
+            numpy.testing.assert_array_equal(net(x).numpy(), 2 * x.numpy())
+
+
 class TestFoldOutputDataDerivableOpss(unittest.TestCase):
     def setUp(self):
         pass
