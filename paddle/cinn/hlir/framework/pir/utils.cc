@@ -484,6 +484,13 @@ bool CauseNewSymbolicShape(const ::pir::Operation& op) {
     return shape_analysis.GetShapeOrDataForValue(value);
   });
 
+  // A fused reshape does not run the PHI element-count check. Retain it
+  // when the input and output products cannot be proven equal.
+  if (op.isa<paddle::dialect::ReshapeOp>() &&
+      !shape_analysis.IsSameNumel(op.operand_source(0), op.result(0))) {
+    return true;
+  }
+
   const auto& IsProcessableSlice = [&]() -> bool {
     using paddle::dialect::details::HasCompleteData;
     const auto& starts_shape_data = symbol_getter(op.operand_source(1));
