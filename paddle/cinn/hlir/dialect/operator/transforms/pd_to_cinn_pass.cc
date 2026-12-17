@@ -705,8 +705,19 @@ class ElementwisePowOpPattern
       paddle::dialect::ElementwisePowOp>::OpRewritePattern;
 
   bool Match(paddle::dialect::ElementwisePowOp op) const override {
-    const bool is_denied = CompatibleInfo::IsDeniedForCinn(*op.operation());
-    return !is_denied && IsDefinedBy<FullOp>(op, 1);
+    if (CompatibleInfo::IsDeniedForCinn(*op.operation()) ||
+        !IsDefinedBy<FullOp>(op, 1)) {
+      return false;
+    }
+    // Replacing pow(x, y) with an operation on x must preserve the
+    // broadcasted shape, including the rank of leading singleton axes.
+    const auto x = pir::GetShapeFromValue(op.operand_source(0));
+    const auto y = pir::GetShapeFromValue(op.operand_source(1));
+    if (y.size() > x.size()) return false;
+    for (size_t i = 0; i < y.size(); ++i) {
+      if (y[i] != 1 && y[i] != x[x.size() - y.size() + i]) return false;
+    }
+    return true;
   }
 
   void Rewrite(paddle::dialect::ElementwisePowOp op,
