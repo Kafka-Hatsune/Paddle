@@ -39,6 +39,21 @@ def apply_to_static(net, use_cinn, input_spec=None):
     )
 
 
+class TestReduceAsPromotion(unittest.TestCase):
+    def test_output_dtype(self):
+        with dygraph_guard():
+            for dtype, value in [('bool', True), ('int32', 2**30)]:
+                x = paddle.full([2, 3], value, dtype)
+                for shape in ([2, 3], [1, 3], [3]):
+                    target = paddle.zeros(shape, dtype)
+                    out = paddle.reduce_as(x, target)
+                    self.assertEqual(out.dtype, paddle.int64)
+                    expected = int(value) * (1 if shape == [2, 3] else 2)
+                    np.testing.assert_array_equal(
+                        out.numpy(), np.full(shape, expected, dtype=np.int64)
+                    )
+
+
 class TestReduceAsOp(OpTest):
     def setUp(self):
         self.init_dtype()

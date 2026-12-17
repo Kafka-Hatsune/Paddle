@@ -16,6 +16,7 @@
 
 #include "paddle/phi/core/device_context.h"
 #include "paddle/phi/core/kernel_registry.h"
+#include "paddle/phi/kernels/cast_kernel.h"
 #include "paddle/phi/kernels/cpu/reduce.h"
 #include "paddle/phi/kernels/funcs/common_shape.h"
 #include "paddle/phi/kernels/reduce_sum_kernel.h"
@@ -33,6 +34,8 @@ void ReduceAsKernel(const Context& dev_ctx,
     SumInferMeta(x, reduce_dim, out->dtype(), false, &meta_out);
     SumKernel<T, Context>(dev_ctx, x, reduce_dim, out->dtype(), false, out);
     out->Resize(target.dims());
+  } else if (x.dtype() != out->dtype()) {
+    CastKernel<T, Context>(dev_ctx, x, out->dtype(), out);
   } else {
     dev_ctx.template Alloc<T>(out);
     Copy(dev_ctx, x, dev_ctx.GetPlace(), false, out);
