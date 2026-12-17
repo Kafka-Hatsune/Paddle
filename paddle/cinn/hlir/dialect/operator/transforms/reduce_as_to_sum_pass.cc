@@ -79,12 +79,12 @@ class ReduceAsOpPattern
       bool can_replace = ProcessDynamicShape(
           op, &reduce_axis, &x_y_shape_equal, &keep_dim, &need_squeeze);
       if (!can_replace) {
-        return true;
+        return false;
       }
     }
     if (x_y_shape_equal) {
-      rewriter.ReplaceAllUsesWith(op.result(0), op.operand_source(0));
-      return false;
+      rewriter.ReplaceOp(op, {op.operand_source(0)});
+      return true;
     }
 
     auto pir_dtype =
