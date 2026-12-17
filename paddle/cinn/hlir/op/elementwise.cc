@@ -44,25 +44,28 @@ using framework::StrategyFunction;
 using PeFunc = std::function<std::vector<ir::Tensor>(
     const ir::Tensor &A, const std::string &out_name)>;
 
-#define StrategyForUnary(op_name__, pe__)                                      \
-  std::shared_ptr<OpStrategy> StrategyFor##pe__(                               \
-      const framework::NodeAttr &attrs,                                        \
-      const std::vector<ir::Tensor> &inputs,                                   \
-      const std::vector<Type> &out_type,                                       \
-      const std::vector<std::vector<int>> &output_shapes,                      \
-      const Target &target) {                                                  \
-    return StrategyForElementwise(                                             \
-        attrs, inputs, out_type, output_shapes, target, #op_name__, pe::pe__); \
-  }                                                                            \
-  std::shared_ptr<OpStrategy> StrategyFor##pe__##Symbolic(                     \
-      const framework::NodeAttr &attrs,                                        \
-      const std::vector<ir::Tensor> &inputs,                                   \
-      const std::vector<Type> &out_type,                                       \
-      const std::vector<std::vector<ir::Dim>> &output_shapes,                  \
-      const Target &target) {                                                  \
-    return StrategyForElementwiseSymbolic(                                     \
-        attrs, inputs, out_type, output_shapes, target, #op_name__, pe::pe__); \
+#define StrategyForUnaryWithPe(op_name__, pe__, fn__)                      \
+  std::shared_ptr<OpStrategy> StrategyFor##pe__(                           \
+      const framework::NodeAttr &attrs,                                    \
+      const std::vector<ir::Tensor> &inputs,                               \
+      const std::vector<Type> &out_type,                                   \
+      const std::vector<std::vector<int>> &output_shapes,                  \
+      const Target &target) {                                              \
+    return StrategyForElementwise(                                         \
+        attrs, inputs, out_type, output_shapes, target, #op_name__, fn__); \
+  }                                                                        \
+  std::shared_ptr<OpStrategy> StrategyFor##pe__##Symbolic(                 \
+      const framework::NodeAttr &attrs,                                    \
+      const std::vector<ir::Tensor> &inputs,                               \
+      const std::vector<Type> &out_type,                                   \
+      const std::vector<std::vector<ir::Dim>> &output_shapes,              \
+      const Target &target) {                                              \
+    return StrategyForElementwiseSymbolic(                                 \
+        attrs, inputs, out_type, output_shapes, target, #op_name__, fn__); \
   }
+
+#define StrategyForUnary(op_name__, pe__) \
+  StrategyForUnaryWithPe(op_name__, pe__, pe::pe__)
 
 std::shared_ptr<OpStrategy> StrategyForElementwise(
     const framework::NodeAttr &attrs,
@@ -686,7 +689,15 @@ StrategyForUnary(log, Log);
 StrategyForUnary(floor, Floor);
 StrategyForUnary(ceil, Ceil);
 StrategyForUnary(rint, Rint);
-StrategyForUnary(round, Round);
+static PeFunc RoundCompute(const framework::NodeAttr &attrs) {
+  auto it = attrs.attr_store.find("decimals");
+  int decimals = it == attrs.attr_store.end() ? 0 : std::get<int>(it->second);
+  if (decimals == 0) return pe::Round;
+  return [decimals](const ir::Tensor &x, const std::string &name) {
+    return pe::RoundToDecimals(x, decimals, name);
+  };
+}
+StrategyForUnaryWithPe(round, Round, RoundCompute(attrs));
 StrategyForUnary(tanh, Tanh);
 StrategyForUnary(log2, Log2);
 StrategyForUnary(log10, Log10);
@@ -720,6 +731,7 @@ StrategyForUnary(clz, Clz);
 StrategyForUnary(popc, Popc);
 
 #undef StrategyForUnary
+#undef StrategyForUnaryWithPe
 
 std::shared_ptr<framework::OpStrategy> StrategyForSqueeze(
     const framework::NodeAttr &attrs,

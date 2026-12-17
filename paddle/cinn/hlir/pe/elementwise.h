@@ -54,6 +54,9 @@ HLIR_DCL_UNARY_PE(Floor);
 HLIR_DCL_UNARY_PE(Ceil);
 HLIR_DCL_UNARY_PE(Rint);
 HLIR_DCL_UNARY_PE(Round);
+std::vector<ir::Tensor> RoundToDecimals(const ir::Tensor& A,
+                                        int decimals,
+                                        const std::string& output_name);
 HLIR_DCL_UNARY_PE(Trunc);
 HLIR_DCL_UNARY_PE(Cos);
 HLIR_DCL_UNARY_PE(Cosh);
