@@ -1444,32 +1444,22 @@ class Atan2OpPattern : public pir::OpRewritePattern<paddle::dialect::Atan2Op> {
  public:
   using pir::OpRewritePattern<paddle::dialect::Atan2Op>::OpRewritePattern;
 
-  bool Match(paddle::dialect::Atan2Op op) const override {
-    const bool is_denied = CompatibleInfo::IsDeniedForCinn(*op.operation());
-    return !is_denied;
-  }
+  bool MatchAndRewrite(paddle::dialect::Atan2Op op,
+                       pir::PatternRewriter &rewriter) const override {
+    if (CompatibleInfo::IsDeniedForCinn(*op.operation())) return false;
 
-  void Rewrite(paddle::dialect::Atan2Op op,
-               pir::PatternRewriter &rewriter) const override {
-    auto x_dtype = op.operand_source(0)
-                       .type()
-                       .dyn_cast<paddle::dialect::DenseTensorType>()
-                       .dtype();
-    if (x_dtype.isa<pir::Int32Type>() || x_dtype.isa<pir::Int64Type>()) {
-      auto cast_op = rewriter.Build<paddle::dialect::CastOp>(
-          op.operand_source(0), phi::DataType::FLOAT64);
-      op->operand(0).set_source(cast_op.result(0));
+    bool changed = false;
+    for (size_t i = 0; i < op.num_operands(); ++i) {
+      auto input = op.operand_source(i);
+      const auto dtype = pir::GetValueDtype(input);
+      if (dtype == phi::DataType::INT32 || dtype == phi::DataType::INT64) {
+        auto cast = rewriter.Build<paddle::dialect::CastOp>(
+            input, phi::DataType::FLOAT64);
+        op->operand(i).set_source(cast.result(0));
+        changed = true;
+      }
     }
-
-    auto y_dtype = op.operand_source(1)
-                       .type()
-                       .dyn_cast<paddle::dialect::DenseTensorType>()
-                       .dtype();
-    if (y_dtype.isa<pir::Int32Type>() || y_dtype.isa<pir::Int64Type>()) {
-      auto cast_op = rewriter.Build<paddle::dialect::CastOp>(
-          op.operand_source(1), phi::DataType::FLOAT64);
-      op->operand(1).set_source(cast_op.result(0));
-    }
+    return changed;
   }
 };
 
