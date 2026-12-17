@@ -74,5 +74,24 @@ class TestFoldOutputDataDerivableOpss(unittest.TestCase):
         self.compare_result(func)
 
 
+class TestAssignOutGroupOutput(unittest.TestCase):
+    def test_local_destination_is_also_returned(self):
+        def func(x):
+            y = paddle.assign(x, output=paddle.zeros_like(x))
+            return y, y * y
+
+        net = paddle.jit.to_static(func, full_graph=True, backend="CINN")
+        with paddle.no_grad():
+            # Reuse the compiled kernel with different inputs to detect stale data.
+            for offset in (0, 10, 20):
+                x = (
+                    paddle.arange(1, 7, dtype="float32").reshape([2, 3])
+                    + offset
+                )
+                y, square = net(x)
+                numpy.testing.assert_array_equal(y.numpy(), x.numpy())
+                numpy.testing.assert_array_equal(square.numpy(), x.numpy() ** 2)
+
+
 if __name__ == "__main__":
     unittest.main()
