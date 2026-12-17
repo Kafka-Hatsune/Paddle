@@ -493,14 +493,15 @@ void OpDataTypePromote(Expr *expr) {
 #undef __
 
     void Visit(const ir::Select *op, ir::Expr *expr) override {
-      auto node = expr->As<ir::Select>();
-
-      auto promote_args = std::move(
-          ir::TryElevateInt32ToInt64({node->true_value, node->false_value}));
-      node->true_value = promote_args.at(0);
-      node->false_value = promote_args.at(1);
-
+      // A nested Select must have matching branches before its parent queries
+      // the result type. Index narrowing can temporarily break this invariant.
       IRMutator::Visit(op, expr);
+      auto node = expr->As<ir::Select>();
+      auto promote_args =
+          ir::TryElevateInt32ToInt64({node->true_value, node->false_value});
+      node->true_value = std::move(promote_args.at(0));
+      node->false_value = std::move(promote_args.at(1));
+      node->set_type(node->true_value.type());
     }
 
     void Visit(const ir::Load *op, ir::Expr *expr) {

@@ -16,11 +16,24 @@
 
 #include <gtest/gtest.h>
 
+#include "paddle/cinn/common/ir_util.h"
 #include "paddle/cinn/ir/op/ir_operators.h"
 
 namespace cinn {
 namespace ir {
 namespace ir_utils {
+TEST(IrVerify, PromoteNestedSelect) {
+  Expr inner = Select::Make(Expr(true), Expr(int64_t{2}), Expr(int64_t{1}));
+  Expr outer = Select::Make(Expr(false), inner, Expr(int64_t{0}));
+  // Simulate index narrowing in one branch of the inner Select.
+  inner.As<Select>()->true_value = Expr(2);
+  common::OpDataTypePromote(&outer);
+  EXPECT_EQ(inner.As<Select>()->true_value.type(), Int(64));
+  EXPECT_EQ(inner.As<Select>()->false_value.type(), Int(64));
+  EXPECT_EQ(outer.type(), Int(64));
+  IrVerify(outer);
+}
+
 TEST(IrVerify, basic) {
   Expr a(1);
   Expr b(1);
