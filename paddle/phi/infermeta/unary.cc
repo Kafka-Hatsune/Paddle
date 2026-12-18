@@ -123,7 +123,10 @@ void AffineGridInferMeta(const MetaTensor& input,
                         "But received third dimension=[%d], dimensions=[%s]",
                         theta_dims[2],
                         theta_dims));
-  if (outputShape.GetData().size() == 4 && !is_from_tensor) {
+  // Tensor shape values may be unknown, but theta is [N, 2, 3] or [N, 3, 4].
+  const bool is_2d =
+      is_from_tensor ? theta_dims[1] == 2 : outputShape.GetData().size() == 4;
+  if (is_2d) {
     // N * H * W * 2
     output->set_dims(make_ddim({theta_dims[0], -1, -1, 2}));
   } else {
