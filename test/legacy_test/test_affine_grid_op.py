@@ -224,6 +224,20 @@ class TestAffineGridOp5DCase4(TestAffineGridOp):
         self.align_corners = False
 
 
+class TestAffineGridTensorShape(unittest.TestCase):
+    def test_infer_grid_shape(self):
+        for dim in (2, 3):
+            with (
+                self.subTest(dim=dim),
+                paddle.pir_utils.IrGuard(),
+                paddle.static.program_guard(paddle.static.Program()),
+            ):
+                theta = paddle.static.data('theta', [-1, dim, dim + 1])
+                shape = paddle.static.data('shape', [dim + 2], 'int32')
+                grid = paddle.nn.functional.affine_grid(theta, shape)
+                self.assertEqual(list(grid.shape), [-1] * (dim + 1) + [dim])
+
+
 class TestAffineGridAPI_ZeroSize(unittest.TestCase):
     def init_dtype(self):
         self.dtype = 'float32'
