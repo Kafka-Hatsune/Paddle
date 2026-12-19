@@ -21,13 +21,17 @@
 
 namespace phi {
 
-CallbackManager::CallbackManager(stream::Stream *stream)
-    : stream_(stream), thread_pool_(new ::ThreadPool(1)) {}
+CallbackManager::CallbackManager(stream::Stream *stream) : stream_(stream) {}
 
 void CallbackManager::AddCallback(std::function<void()> callback) const {
   auto *callback_func = new std::function<void()>(std::move(callback));
   auto *func = new std::function<void()>([this, callback_func] {
     std::lock_guard<std::mutex> lock(mtx_);
+    // Borrowed streams used only to record events never need a worker.
+    // Serialize its first creation with dispatch to preserve callback order.
+    if (!thread_pool_) {
+      thread_pool_.reset(new ::ThreadPool(1));
+    }
     last_future_ = thread_pool_->enqueue([callback_func] {
       std::unique_ptr<std::function<void()>> releaser(callback_func);
       (*callback_func)();

@@ -14,6 +14,12 @@ else()
     DEPS phi common)
 endif()
 cc_test(test_intrusive_ptr SRCS test_intrusive_ptr.cc)
+if(WITH_CUSTOM_DEVICE)
+  cc_test(
+    test_stream_callback_manager
+    SRCS test_stream_callback_manager.cc
+    DEPS phi common)
+endif()
 cc_test(test_type_info SRCS test_type_info.cc)
 if(WIN32)
   paddle_test(test_kernel_factory SRCS test_kernel_factory.cc DEPS phi common)
