@@ -267,6 +267,9 @@ class PirInterpreter : public InterpreterBaseImpl {
 
   void RecordStreamForGC(InstructionBase* instr);
 
+  template <typename Callback>
+  void VisitGCTensors(InstructionBase* instr, Callback&& visit);
+
   void SolvePersistableVarNames();
 
   const interpreter::PirDependencyBuilder& GetPirDependencyBuilder() const;

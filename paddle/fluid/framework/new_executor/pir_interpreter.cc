@@ -26,6 +26,7 @@
 #include "paddle/fluid/platform/profiler/supplement_tracing.h"
 #include "paddle/phi/common/place.h"
 #include "paddle/phi/core/kernel_context.h"
+#include "paddle/phi/core/memory/malloc.h"
 #include "paddle/phi/core/os_info.h"
 #include "paddle/phi/core/platform/device/gpu/gpu_info.h"
 #include "paddle/phi/core/platform/profiler/event_tracing.h"
@@ -47,6 +48,7 @@
 #endif
 #ifdef PADDLE_WITH_CUSTOM_DEVICE
 #include "paddle/fluid/framework/new_executor/instruction/custom_engine_instruction.h"
+#include "paddle/phi/backends/custom/custom_context.h"
 #endif
 #include "paddle/fluid/framework/new_executor/garbage_collector/async_fast_garbage_collector.h"
 #include "paddle/fluid/framework/new_executor/instruction/builtin_combine_instruction.h"
@@ -1171,28 +1173,41 @@ void PirInterpreter::RecordMemcpyD2H(InstructionBase* instr_node) {
 }
 
 void PirInterpreter::RecordStreamForGC(InstructionBase* instr) {
-#if !defined(PADDLE_WITH_CUDA) && !defined(PADDLE_WITH_HIP)
-  PADDLE_THROW(common::errors::Unimplemented(
-      "RecordStreamForGC is only implemented when compiled with GPU."));
-#else
-  if (FLAGS_pir_interpreter_record_stream_for_gc_cache &&
-      instr->SkipRecordStreamForGC()) {
+  if (instr->GCCheckVars().empty() ||
+      (FLAGS_pir_interpreter_record_stream_for_gc_cache &&
+       instr->SkipRecordStreamForGC())) {
     return;
   }
 
-  if (!IsInterpretercoreFastGCEnabled() ||
-      instr->KernelType() != OpFuncType::kGpuAsync) {
-    instr->SetSkipRecordStreamForGC(true);
-    return;
-  }
-  if (instr->DeviceContext().GetPlace().GetType() ==
-      phi::AllocationType::CUSTOM) {
+  if (instr->KernelType() != OpFuncType::kGpuAsync ||
+      !IsInterpretercoreFastGCEnabled()) {
     instr->SetSkipRecordStreamForGC(true);
     return;
   }
   phi::RecordEvent record(
       "RecordStreamForGC", phi::TracerEventType::UserDefined, 10);
 
+#ifdef PADDLE_WITH_CUSTOM_DEVICE
+  const auto& place = instr->DeviceContext().GetPlace();
+  if (phi::is_custom_place(place)) {
+    // An H2D copy can allocate on a side stream. Waiting for that copy
+    // orders the producer before the consumer, but does not protect the
+    // allocation from reuse while the consumer is still running.
+    // Check each holder on every run. The allocation's owning stream
+    // can change even when the instruction and its stream stay the same.
+    const auto stream =
+        static_cast<const phi::CustomContext&>(instr->DeviceContext()).stream();
+    VisitGCTensors(instr, [&](DenseTensor& tensor) {
+      const auto& allocation = tensor.Holder();
+      if (allocation && allocation->place() == place) {
+        memory::RecordStream(allocation, stream);
+      }
+    });
+    return;
+  }
+#endif
+
+#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
   bool skip_record_stream = true;
   gpuStream_t stream =
       reinterpret_cast<const phi::GPUContext&>(instr->DeviceContext()).stream();
@@ -1259,6 +1274,15 @@ void PirInterpreter::RecordStreamForGC(InstructionBase* instr) {
    * in OP function, and thus we can not recognize condition 4. It should be
    * supported later.
    */
+  VisitGCTensors(instr, TensorRecordStream);
+  if (skip_record_stream) {
+    instr->SetSkipRecordStreamForGC(true);
+  }
+#endif
+}
+
+template <typename Callback>
+void PirInterpreter::VisitGCTensors(InstructionBase* instr, Callback&& visit) {
   for (int var_id : instr->GCCheckVars()) {
     VLOG(4) << "GC sync " << value_exe_info_->GetNameById(var_id);
 
@@ -1275,32 +1299,26 @@ void PirInterpreter::RecordStreamForGC(InstructionBase* instr) {
     }
 
     if (var->IsType<DenseTensor>()) {
-      TensorRecordStream(*(var->GetMutable<DenseTensor>()));
+      visit(*(var->GetMutable<DenseTensor>()));
     } else if (
         var->IsType<
             operators::reader::
                 OrderedMultiDeviceDenseTensorBlockingQueueHolder>()) {  // NOLINT
       // do nothing
     } else if (var->IsType<phi::SelectedRows>()) {
-      TensorRecordStream(
-          *(var->GetMutable<phi::SelectedRows>()->mutable_value()));
+      visit(*(var->GetMutable<phi::SelectedRows>()->mutable_value()));
     } else if (var->IsType<phi::TensorArray>()) {
       auto* tensor_arr = var->GetMutable<phi::TensorArray>();
       for (auto& tensor : *tensor_arr) {
-        TensorRecordStream(tensor);
+        visit(tensor);
       }
     } else if (var->IsType<phi::SparseCooTensor>()) {
-      TensorRecordStream(
-          *(var->GetMutable<phi::SparseCooTensor>()->mutable_indices()));
-      TensorRecordStream(
-          *(var->GetMutable<phi::SparseCooTensor>()->mutable_values()));
+      visit(*(var->GetMutable<phi::SparseCooTensor>()->mutable_indices()));
+      visit(*(var->GetMutable<phi::SparseCooTensor>()->mutable_values()));
     } else if (var->IsType<phi::SparseCsrTensor>()) {
-      TensorRecordStream(
-          *(var->GetMutable<phi::SparseCsrTensor>()->mutable_cols()));
-      TensorRecordStream(
-          *(var->GetMutable<phi::SparseCsrTensor>()->mutable_crows()));
-      TensorRecordStream(
-          *(var->GetMutable<phi::SparseCsrTensor>()->mutable_values()));
+      visit(*(var->GetMutable<phi::SparseCsrTensor>()->mutable_cols()));
+      visit(*(var->GetMutable<phi::SparseCsrTensor>()->mutable_crows()));
+      visit(*(var->GetMutable<phi::SparseCsrTensor>()->mutable_values()));
     } else if (var->IsType<std::vector<Scope*>>()) {
       // do nothing
     } else {
@@ -1309,17 +1327,13 @@ void PirInterpreter::RecordStreamForGC(InstructionBase* instr) {
           framework::ToTypeName(var->Type())));
     }
   }
-
-  if (skip_record_stream) {
-    instr->SetSkipRecordStreamForGC(true);
-  }
-#endif
 }
 
 void PirInterpreter::CheckGC(InstructionBase* instr) {
   phi::RecordEvent record("CheckGC", phi::TracerEventType::UserDefined, 10);
 
-#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP)
+#if defined(PADDLE_WITH_CUDA) || defined(PADDLE_WITH_HIP) || \
+    defined(PADDLE_WITH_CUSTOM_DEVICE)
   RecordStreamForGC(instr);
 #endif
 
