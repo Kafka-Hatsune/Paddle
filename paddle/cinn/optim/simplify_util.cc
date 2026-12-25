@@ -256,13 +256,15 @@ ir::IndexExpr::IndexType VerifyIndex(const ir::Expr &expr) {
                                          : ir::IndexExpr::IndexType::kInvalid;
     }
     case ir::IrNodeTy::Load: {
-      if (!expr.type().is_index_type())
-        return ir::IndexExpr::IndexType::kInvalid;
+      // Load::type() inspects the lane count of each index. Classify children
+      // first so a Select with temporarily mixed branches can be promoted.
       auto load = expr.As<ir::Load>();
       for (const auto &indices : load->indices) {
         if (VerifyIndex(indices) == ir::IndexExpr::IndexType::kInvalid)
           return ir::IndexExpr::IndexType::kInvalid;
       }
+      if (!expr.type().is_index_type())
+        return ir::IndexExpr::IndexType::kInvalid;
       return ir::IndexExpr::IndexType::kLoad;
     }
     case ir::IrNodeTy::Cast: {

@@ -481,11 +481,11 @@ Expr min(Expr a, Expr b) {
 void OpDataTypePromote(Expr *expr) {
   struct TypePromote : public ir::IRMutator<> {
     void operator()(Expr *expr) { ir::IRMutator<>::Visit(expr, expr); }
-    // type promote for operand of binary op
+    // Repair narrowed child expressions before querying their types in a parent.
 #define __(op__)                                            \
   void Visit(const ir::op__ *op, ir::Expr *expr) override { \
-    ir::TryElevateInt32ToInt64_((*expr)->operands);         \
     IRMutator::Visit(op, expr);                             \
+    ir::TryElevateInt32ToInt64_((*expr)->operands);         \
   };
     __(Sum)
     __(Product)
@@ -505,18 +505,19 @@ void OpDataTypePromote(Expr *expr) {
     }
 
     void Visit(const ir::Load *op, ir::Expr *expr) {
+      IRMutator::Visit(op, expr);
       auto node = expr->As<ir::Load>();
       ir::TryElevateInt32ToInt64_(node->indices);
-      IRMutator::Visit(op, expr);
     }
 
     void Visit(const ir::Store *op, ir::Expr *expr) {
+      IRMutator::Visit(op, expr);
       auto node = expr->As<ir::Store>();
       ir::TryElevateInt32ToInt64_(node->indices);
-      IRMutator::Visit(op, expr);
     }
 
     void Visit(const ir::Let *op, ir::Expr *expr) {
+      IRMutator::Visit(op, expr);
       auto node = expr->As<ir::Let>();
       // For Symbol of LetOp, we need to insert a cast to convert its type, but
       // inside LetOp, we should directly convert the Symbol type instead of
@@ -536,7 +537,6 @@ void OpDataTypePromote(Expr *expr) {
       if (node->symbol.is_var()) {
         node->symbol.as_var()->is_let_symbol = true;
       }
-      IRMutator::Visit(op, expr);
     }
   };
 

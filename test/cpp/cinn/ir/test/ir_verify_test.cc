@@ -35,6 +35,59 @@ TEST(IrVerify, PromoteNestedSelect) {
   IrVerify(outer);
 }
 
+namespace {
+Expr MakeIndexSelect(int64_t otherwise = 1) {
+  return Select::Make(Expr(true), Expr(int64_t{2}), Expr(otherwise));
+}
+
+void CheckIndexPromotion(Expr root, Expr inner) {
+  // Narrow a branch after the parent has been built, as in index lowering.
+  inner.As<Select>()->true_value = Expr(2);
+  common::OpDataTypePromote(&root);
+  EXPECT_EQ(inner.As<Select>()->true_value.type(), Int(64));
+  EXPECT_EQ(inner.As<Select>()->false_value.type(), Int(64));
+  EXPECT_EQ(inner.type(), Int(64));
+  IrVerify(root);
+}
+}  // namespace
+
+TEST(IrVerify, PromoteSelectInBinary) {
+  for (bool left : {true, false}) {
+    constexpr int64_t kLarge = int64_t{1} << 35;
+    auto index = MakeIndexSelect(kLarge);
+    Expr offset(int64_t{10});
+    CheckIndexPromotion(left ? Add::Make(index, offset)
+                             : Add::Make(offset, index),
+                        index);
+    EXPECT_EQ(index.As<Select>()->false_value.as_int64(), kLarge);
+  }
+}
+
+TEST(IrVerify, PromoteSelectInComparison) {
+  auto index = MakeIndexSelect();
+  CheckIndexPromotion(LT::Make(index, Expr(int64_t{4})), index);
+}
+
+TEST(IrVerify, PromoteSelectInLoad) {
+  lang::Placeholder<int32_t> values("values", std::vector<int>{10});
+  auto index = MakeIndexSelect();
+  CheckIndexPromotion(values(index), index);
+}
+
+TEST(IrVerify, PromoteSelectInStore) {
+  lang::Placeholder<int32_t> result("result", std::vector<int>{10});
+  auto index = MakeIndexSelect();
+  auto load = result(index);
+  auto tensor = load.As<Load>()->tensor;
+  CheckIndexPromotion(Store::Make(tensor, Expr(2), {index}), index);
+}
+
+TEST(IrVerify, PromoteSelectInLet) {
+  auto index = MakeIndexSelect();
+  Var value("value", Int(64));
+  CheckIndexPromotion(Let::Make(Expr(value), index), index);
+}
+
 TEST(IrVerify, basic) {
   Expr a(1);
   Expr b(1);
